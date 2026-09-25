@@ -5,16 +5,16 @@
 # ("convert ledgrrr from submodule to shared worktree"), which dropped it
 # from .gitmodules and .git's gitlink so `git submodule update --init`
 # no longer touches it. On machines that already had the old submodule
-# checkout on disk this was invisible, but the root Cargo.toml still has a
-# hard path dependency on vendor/ledgrrr/crates/b00t-reflect-types, so any
-# genuinely fresh clone (a new dev machine, a CI runner, `git clone` into
-# /tmp) fails to resolve the workspace manifest at all. Confirmed live on
+# checkout on disk this was invisible. Until PR #1325, root Cargo.toml still
+# had a path dependency on vendor/ledgrrr/crates/b00t-reflect-types, so a
+# fresh clone failed to resolve the workspace manifest. The dependency
+# now resolves through vendor/b00tyverse/ledgrrr; this script only serves
+# standalone ledgrrr tools that still use vendor/ledgrrr. Confirmed live on
 # fung1 2026-09-13: `git submodule update --init vendor/ledgrrr` errors
 # with "pathspec 'vendor/ledgrrr' did not match any file(s) known to git".
 #
-# This script is the missing bootstrap step: clone the canonical
-# promptexecution/ledgrrr repo into vendor/ledgrrr if it isn't already a
-# working checkout. Safe to run repeatedly — a no-op once populated.
+# Clone the canonical promptexecution/ledgrrr repo into vendor/ledgrrr if
+# standalone ledgrrr tools need it. Safe to run repeatedly.
 set -euo pipefail
 
 REPO_ROOT="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"

@@ -13,7 +13,7 @@
 #    containing it is checked out, so checkout can't live inside here.
 name: 'Set up Rust workspace (b00t CI)'
 description: >-
-  Inits the vendor submodules + ledgrrr clone this workspace's Cargo.toml
+  Inits the vendor submodules and nested ledgrrr checkout this workspace's Cargo.toml
   needs, installs the stable Rust toolchain, and wires up sccache + rust-cache.
   Requires actions/checkout to have already run in this job.
 
@@ -46,17 +46,6 @@ runs:
           vendor/b00tyverse
         git -C vendor/b00tyverse submodule update --init --depth 1 ledgrrr
 
-    - name: Clone vendor/ledgrrr
-      shell: bash
-      run: |
-        set -euo pipefail
-        # 🤓 ledgrrr's canonical checkout now lives at promptexecution/ledgrrr;
-        # vendor/ledgrrr here is a linked git worktree of it on developer
-        # machines, not a submodule. CI has no sibling checkout to link
-        # against, so it gets a plain shallow clone instead.
-        #   vendor/ledgrrr -> b00t-reflect-types
-        git clone --depth 1 --branch main https://github.com/PromptExecution/ledgrrr.git vendor/ledgrrr
-
     - name: Verify the init produced usable, in-sync checkouts
       shell: bash
       run: |
@@ -79,7 +68,7 @@ runs:
         for p in vendor/embed-anything-b00t/rust vendor/runpod-sdk vendor/b00tyverse/ledgrrr/crates/b00t-reflect-types; do
           test -f "$p/Cargo.toml" || { echo "FAIL: $p/Cargo.toml missing"; exit 1; }
         done
-        echo "PASS: 3 submodules + nested ledgrrr clone initialized, in-sync, path deps resolve"
+        echo "PASS: 3 submodules + nested ledgrrr initialized, in-sync, path deps resolve"
 
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@stable

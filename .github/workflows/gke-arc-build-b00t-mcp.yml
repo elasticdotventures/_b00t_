@@ -20,7 +20,9 @@ jobs:
           fetch-depth: 0
 
       - name: Init required vendor submodules
-        run: git submodule update --init --depth 1 vendor/ledgrrr vendor/runpod-sdk vendor/embed-anything-b00t
+        run: |
+          git submodule update --init --depth 1 vendor/runpod-sdk vendor/embed-anything-b00t vendor/b00tyverse
+          git -C vendor/b00tyverse submodule update --init --depth 1 ledgrrr
 
       - name: Install native build dependencies
         run: |

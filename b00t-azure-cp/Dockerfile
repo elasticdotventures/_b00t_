@@ -80,7 +80,7 @@ COPY pm2-tasker/ ./pm2-tasker/
 COPY vendor/embed-anything-b00t/rust/ ./vendor/embed-anything-b00t/rust/
 COPY vendor/embed-anything-b00t/processors/ ./vendor/embed-anything-b00t/processors/
 COPY vendor/irontology-mcp/ ./vendor/irontology-mcp/
-COPY vendor/ledgrrr/crates/b00t-reflect-types/ ./vendor/ledgrrr/crates/b00t-reflect-types/
+COPY vendor/b00tyverse/ledgrrr/crates/b00t-reflect-types/ ./vendor/b00tyverse/ledgrrr/crates/b00t-reflect-types/
 COPY vendor/runpod-sdk/ ./vendor/runpod-sdk/
 COPY vendor/tomllm/ ./vendor/tomllm/
 
@@ -91,7 +91,7 @@ COPY vendor/tomllm/ ./vendor/tomllm/
 #    subgraph reachable from that target, which silently drops manifests
 #    for out-of-workspace path deps pulled in by *other* members — cargo
 #    chef cook then fails trying to read them back out of the recipe.
-#    Preparing the full workspace (matching vendor/ledgrrr/Dockerfile's
+#    Preparing the full workspace (matching the b00t-cli Dockerfile's
 #    unscoped `cargo chef prepare`) keeps recipe.json self-contained.
 RUN cargo chef prepare --recipe-path recipe.json
 
@@ -148,7 +148,7 @@ COPY pm2-tasker/ ./pm2-tasker/
 COPY vendor/embed-anything-b00t/rust/ ./vendor/embed-anything-b00t/rust/
 COPY vendor/embed-anything-b00t/processors/ ./vendor/embed-anything-b00t/processors/
 COPY vendor/irontology-mcp/ ./vendor/irontology-mcp/
-COPY vendor/ledgrrr/crates/b00t-reflect-types/ ./vendor/ledgrrr/crates/b00t-reflect-types/
+COPY vendor/b00tyverse/ledgrrr/crates/b00t-reflect-types/ ./vendor/b00tyverse/ledgrrr/crates/b00t-reflect-types/
 COPY vendor/runpod-sdk/ ./vendor/runpod-sdk/
 COPY vendor/tomllm/ ./vendor/tomllm/
 
