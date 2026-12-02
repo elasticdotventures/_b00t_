@@ -1,0 +1,21 @@
+[b00t]
+name = "aws"
+type = "cli"
+hint = "AWS CLI — IAM, Secrets Manager (config/global/* pattern, resolved via terraform/modules/secretEnvy's export-aws-dotenv.sh), S3, and the AWS-side resources in this org's Terraform stack"
+desires = "2.x"
+keywords = ["aws", "iam", "secrets", "corporate"]
+
+version = "aws --version"
+version_regex = 'aws-cli/(\d+\.\d+\.\d+)'
+
+[[b00t.usage]]
+description = "Check active identity"
+command = "aws sts get-caller-identity"
+
+[[b00t.usage]]
+description = "Read a secret (used by this org's secretEnvy Terraform module)"
+command = "aws secretsmanager get-secret-value --secret-id <name> --query SecretString --output text"
+
+[[b00t.references]]
+name = "AWS CLI reference"
+url = "https://docs.aws.amazon.com/cli/latest/reference/"

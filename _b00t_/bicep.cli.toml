@@ -1,0 +1,61 @@
+[b00t]
+name = "bicep"
+type = "cli"
+hint = "Bicep — Azure's native declarative IaC DSL, compiles to ARM JSON. Decided tooling for the MS365/Entra ecosystem at PromptExecution Pty Ltd (NOT Terraform/OpenTofu — see tribal note)."
+desires = "latest"
+keywords = ["azure", "arm", "iac", "entra", "ms365", "corporate"]
+depends_on = ["az.cli"]
+
+# 🤓 (2026-08-30) Explicit operator decision: the MS365 ecosystem for PromptExecution Pty Ltd
+# uses Bicep/ARM, not Tofu/Terraform — diverges from the rest of this org's infra (which is
+# Terraform/OpenTofu, see PromptExecution/infrastructure's terraform/azure/*.tf — those predate
+# this decision and are NOT the pattern to extend for new Entra/MS365 work going forward).
+# Installed via `az bicep install` (bundles into the az CLI's own extension dir, no separate
+# package manager needed) — do not install bicep as a standalone binary from a different source,
+# keep it managed through az so `az bicep upgrade`/`az bicep version` stay authoritative.
+install = '''
+az bicep install
+'''
+
+update = '''
+az bicep upgrade
+'''
+
+version = "az bicep version"
+version_regex = 'Bicep CLI version (\d+\.\d+\.\d+)'
+
+[[b00t.usage]]
+description = "Compile a Bicep file to ARM JSON (for review/diffing without deploying)"
+command = "az bicep build --file main.bicep"
+
+[[b00t.usage]]
+description = "What-if preview before deploying"
+command = "az deployment group what-if --resource-group <rg> --template-file main.bicep"
+
+[[b00t.usage]]
+description = "Deploy"
+command = "az deployment group create --resource-group <rg> --template-file main.bicep"
+
+[[b00t.usage]]
+description = "Decompile existing ARM JSON back to Bicep (useful for importing click-ops resources)"
+command = "az bicep decompile --file exported-template.json"
+
+[[b00t.references]]
+name = "Bicep documentation"
+url = "https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/"
+
+[[b00t.references]]
+name = "Bicep for Entra ID / Microsoft Graph resources (via the Microsoft Graph Bicep extension)"
+url = "https://learn.microsoft.com/en-us/graph/templates/bicep/overview-bicep-templates-for-graph"
+
+# 🤓 (2026-08-30) Extensions surveyed and registered as their own datums (extensions
+# aren't standalone binaries, but they have their own install/version/utility shape
+# worth tracking separately from bicep.cli itself):
+#   - bicep-ext-microsoftgraph.cli — adopted, in use (bicep/entra/*.bicep)
+#   - bicep-ext-kubernetes.cli    — official, preview, surveyed, not adopted
+#   - bicep-ext-github.cli        — community, surveyed, not adopted
+#   - bicep-ext-keyvault.cli      — community, surveyed, not adopted
+# Also surveyed and NOT registered (no identified utility to this org): Azure
+# Databricks extension (no Databricks usage here) and the generic HTTP extension
+# (arbitrary API calls during deploy — existing Terraform providers already cover
+# the external APIs this org actually calls, e.g. Cloudflare/Vultr).

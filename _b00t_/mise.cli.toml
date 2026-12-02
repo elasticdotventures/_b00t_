@@ -1,0 +1,37 @@
+[b00t]
+name = "mise"
+type = "cli"
+hint = "mise — polyglot runtime and task runner for managing language toolchains, tools, and environment versions."
+desires = "latest"
+install = '''
+curl https://mise.run | sh
+'''
+update = '''
+curl https://mise.run | sh
+'''
+version = "mise --version"
+version_regex = '\d+\.\d+\.\d+'
+keywords = ["runtime", "toolchain", "version-manager", "developer-tools", "task-runner"]
+url = "https://github.com/jdx/mise"
+
+[[b00t.usage]]
+description = "List installed tools"
+command = "mise ls"
+
+[[b00t.usage]]
+description = "Install and activate a configured tool"
+command = "mise install"
+
+[[b00t.usage]]
+description = "Show the current environment"
+command = "mise current"
+
+[[b00t.usage]]
+description = "Run a task"
+command = "mise run"
+
+[b00t.maintenance]
+check_interval_days = 30
+check_command = "curl -fsSL https://api.github.com/repos/jdx/mise/releases/latest | jq -r '.tag_name // empty' | sed 's/^v//'"
+version_source = "github:jdx/mise"
+check_regex = '(\\d+\\.\\d+\\.\\d+)'

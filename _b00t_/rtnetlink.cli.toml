@@ -1,0 +1,37 @@
+[b00t]
+name        = "rtnetlink"
+type        = "cli"
+desires     = "0.23.0"
+hint        = "Async Rust crate (rust-netlink org) for manipulating Linux links/addrs/routes/netns via netlink route protocol — programmatic 'ip' equivalent. Researched 2026-09-02 for app4dog/workspace#109 (QEMU-simulated device networking): fitness 8.5/10, recommendation=adopt. Wraps netlink-sys as its socket transport, so add rtnetlink alone — do not also add netlink-sys as an independent top-level dep."
+trigger_words = ["netlink", "rtnetlink", "veth", "network namespace", "netns", "ip link", "ip route", "workspace#109", "qemu networking", "tun-rs"]
+lfmf_category = "rust-networking"
+
+install = "cargo add rtnetlink@0.23"
+version = "cargo tree -p rtnetlink --depth 0 2>/dev/null | head -1"
+version_regex = 'rtnetlink v(\d+\.\d+\.\d+)'
+
+[b00t.learn]
+topic = "rtnetlink"
+auto_digest = false
+
+[[b00t.usage]]
+description = "Create a veth pair (host-side example from the crate's own examples/)"
+command = "cargo run --example create_veth -- veth-a veth-b"
+
+[[b00t.usage]]
+description = "Add and remove a network namespace (async netns handle)"
+command = "cargo run --example add_netns -- test-ns && cargo run --example del_netns -- test-ns"
+
+[[b00t.usage]]
+description = "List links (async equivalent of `ip link show`)"
+command = "cargo run --example get_links"
+
+# 🤓 Requires CAP_NET_ADMIN/root for link/addr/route/netns mutation — confirm the
+#    self-hosted CI runner (fung1 / sm3llsl1k3s0ld3r) grants this before relying on it
+#    in a workspace#109 pipeline stage that wires a QEMU-simulated device's TAP/veth
+#    interface into a routable namespace for headless ble-pyserver-style test clients.
+# 🤓 Pre-1.0 (0.23.0): pin exact version, expect API churn across minor bumps.
+# 🤓 netlink-sys (also researched, fitness 3/10, recommendation=reject) was NOT
+#    registered separately — rtnetlink 0.23.0 depends on it directly as its transport
+#    and there is no scenario in this project's scope that needs raw netlink sockets
+#    without also needing rtnetlink's higher-level link/addr/route API.

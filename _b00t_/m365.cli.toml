@@ -1,0 +1,55 @@
+[b00t]
+name = "m365"
+type = "cli"
+hint = "CLI for Microsoft 365 (@pnp/cli-microsoft365) — Entra ID (117 `entra *` commands), SharePoint, Teams, Graph, and the rest of the MS365 tenant surface that az CLI doesn't cover well. Node/npm-based, separate auth session from az."
+desires = "latest"
+keywords = ["ms365", "entra", "sharepoint", "teams", "graph", "corporate"]
+
+# 🤓 (2026-08-30) Complements az.cli, does not replace it: az CLI is ARM/subscription-resource
+# focused; m365 CLI is tenant/Graph focused (Entra app registrations, SharePoint, Teams, Planner,
+# Viva, Purview — 700+ commands across ~25 groups). For the sm3lly/fung1 Entra service-principal
+# registration work (PromptExecution/infrastructure#131), `m365 entra app add` / `m365 entra
+# serviceprincipal *` are likely more direct than az's generic `az ad app create` — check `m365
+# entra app --help` before defaulting to az for anything Entra-specific.
+# Has its own login session, independent of `az login` — `m365 status` to check, `m365 login` to
+# authenticate (supports device code via `m365 login --authType deviceCode`).
+install = '''
+npm install -g @pnp/cli-microsoft365
+'''
+
+update = '''
+npm update -g @pnp/cli-microsoft365
+'''
+
+version = "m365 version"
+version_regex = 'v(\d+\.\d+\.\d+)'
+
+depends_on = ["node.cli"]
+
+[[b00t.usage]]
+description = "Check login status (separate session from az login)"
+command = "m365 status"
+
+[[b00t.usage]]
+description = "Interactive login (device code — for headless/agent sessions)"
+command = "m365 login --authType deviceCode"
+
+[[b00t.usage]]
+description = "List Entra app registrations"
+command = "m365 entra app list"
+
+[[b00t.usage]]
+description = "Create an Entra app registration"
+command = "m365 entra app add --name <app-name>"
+
+[[b00t.usage]]
+description = "List/manage service principals"
+command = "m365 entra serviceprincipal list"
+
+[[b00t.references]]
+name = "CLI for Microsoft 365 docs"
+url = "https://pnp.github.io/cli-microsoft365/"
+
+[[b00t.references]]
+name = "entra command group reference"
+url = "https://pnp.github.io/cli-microsoft365/cmd/entra/"

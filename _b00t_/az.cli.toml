@@ -1,0 +1,45 @@
+[b00t]
+name = "az"
+type = "cli"
+hint = "Azure CLI — core tool for all Azure resource management (ARM/Bicep deploys, Entra ID via az ad/az rest, service principals, subscriptions)"
+desires = "latest"
+keywords = ["azure", "arm", "bicep", "entra", "cloud", "corporate", "ms365"]
+
+# 🤓 (2026-08-30) MFA/conditional-access tokens on this tenant (Prompt Execution Pty Ltd,
+# tenantId 1fd87b50-f47c-4023-aad1-50c18cad799d) expire independently of the underlying
+# `az login` session — `az account show` can succeed while `az rest`/`az account get-access-token`
+# fail with AADSTS50078 (MFA expired). Re-auth with:
+#   az login --use-device-code --tenant "1fd87b50-f47c-4023-aad1-50c18cad799d"
+# `--use-device-code` is the right flow for a non-interactive/headless agent session — it prints
+# a URL + short code for the human to complete on their own device instead of trying to open a
+# local browser.
+install = '''
+curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
+'''
+
+version = "az version --query '\"azure-cli\"' -o tsv"
+version_regex = '(\d+\.\d+\.\d+)'
+
+[[b00t.usage]]
+description = "Interactive re-auth (device code — use when MFA has expired)"
+command = "az login --use-device-code --tenant \"1fd87b50-f47c-4023-aad1-50c18cad799d\""
+
+[[b00t.usage]]
+description = "Check current identity/subscription"
+command = "az account show"
+
+[[b00t.usage]]
+description = "Raw Microsoft Graph call (Entra objects: users, apps, service principals)"
+command = "az rest --method get --url \"https://graph.microsoft.com/v1.0/organization\""
+
+[[b00t.usage]]
+description = "Deploy a Bicep template to a resource group"
+command = "az deployment group create --resource-group <rg> --template-file main.bicep"
+
+[[b00t.references]]
+name = "Azure CLI reference"
+url = "https://learn.microsoft.com/en-us/cli/azure/"
+
+[[b00t.references]]
+name = "az rest (raw ARM/Graph calls)"
+url = "https://learn.microsoft.com/en-us/cli/azure/reference-index?view=azure-cli-latest#az-rest"

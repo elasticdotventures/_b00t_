@@ -1,0 +1,34 @@
+[b00t]
+name        = "tun-rs"
+type        = "cli"
+desires     = "2.8.9"
+hint        = "Cross-platform (11+ OS) Rust crate for creating/driving TUN/TAP virtual network interfaces, sync + tokio/async-io APIs. Researched 2026-09-02 for app4dog/workspace#109 (QEMU-simulated ESP32-C3 device networking): fitness 8.5/10, recommendation=adopt. Linux TUN/TAP is full-featured and is exactly the host-side mechanism QEMU's `-netdev tap` backend expects. Not to be confused with the older, unrelated crates.io crates 'tun' (meh/rust-tun) or 'tun-tap'."
+trigger_words = ["tun", "tap", "tun-rs", "qemu netdev", "virtual interface", "workspace#109", "qemu networking", "rtnetlink"]
+lfmf_category = "rust-networking"
+
+install = "cargo add tun-rs@2.8.9 --features async"
+version = "cargo tree -p tun-rs --depth 0 2>/dev/null | head -1"
+version_regex = 'tun-rs v(\d+\.\d+\.\d+)'
+
+[b00t.learn]
+topic = "tun-rs"
+auto_digest = false
+
+[[b00t.usage]]
+description = "Create a Linux TUN device with the tokio DeviceBuilder API (async feature)"
+command = "cargo add tun-rs@2.8.9 --features async && cargo doc -p tun-rs --open"
+
+[[b00t.usage]]
+description = "Point QEMU's netdev at a host TAP interface created by tun-rs"
+command = "qemu-system-riscv64 -netdev tap,id=net0,ifname=<tap-iface>,script=no,downscript=no -device virtio-net-device,netdev=net0"
+
+# 🤓 tun-rs only creates/configures the TUN/TAP interface + raw packet I/O — it does not
+#    simulate BLE HCI traffic. It complements, not replaces, whatever mechanism the
+#    project picks for the BLE side (see the Zephyr QEMU/native_sim research: no QEMU
+#    BLE controller emulation exists for ESP32-C3 today; native_sim's BT User Channel
+#    or a Bumble software controller is the actual headless-BLE path, riding Linux HCI
+#    sockets, not TUN/TAP).
+# 🤓 No MSRV pinned in crate metadata (rust_version = null as of 2.8.9) — pin the exact
+#    tun-rs version and test against the CI toolchain rather than trusting semver alone.
+# 🤓 README/benchmarks skew VPN/high-throughput (70+ Gbps, offload tuning) — none of
+#    that applies to a low-traffic QEMU test harness; adopt the minimal feature set only.

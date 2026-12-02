@@ -1,0 +1,28 @@
+[b00t]
+name = "bicep-ext-kubernetes"
+type = "cli"
+hint = "Kubernetes Bicep extension (official, preview) — declare/deploy anything kubectl can apply, from a Bicep file. Potential utility here: the b00t hive's main NATS bus runs on k0s (pods/nats/nats-pod-configured.yaml) — could let that manifest live alongside Azure/Entra Bicep instead of a separate kubectl-applied YAML tree."
+desires = "preview"
+keywords = ["azure", "bicep", "kubernetes", "k0s", "iac", "corporate"]
+depends_on = ["bicep.cli"]
+
+# 🤓 (2026-08-30) Surveyed, not yet adopted. Requires
+# `experimentalFeaturesEnabled: { extensibility: true }` in bicepconfig.json (preview
+# feature, unlike the Microsoft Graph extension which no longer needs it as of
+# bicep >=0.36). Only worth pulling in if/when there's a concrete reason to manage a
+# k0s manifest from the same Bicep tree as Entra/Azure resources — not done for
+# PromptExecution/infrastructure yet, this repo's k0s manifests stay plain YAML/kubectl.
+install = '''
+# bicepconfig.json:
+#   { "experimentalFeaturesEnabled": { "extensibility": true },
+#     "extensions": { "kubernetes": "br:mcr.microsoft.com/bicep/extensions/kubernetes/v1.0:0.1.x" } }
+# Then: extension kubernetes with { namespace: '...', kubeConfig: '...' }
+az bicep restore --file <name>.bicep --force
+'''
+
+version = "az bicep version"
+version_regex = 'Bicep CLI version (\d+\.\d+\.\d+)'
+
+[[b00t.references]]
+name = "Bicep Kubernetes extension"
+url = "https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/bicep-extensibility-kubernetes-provider"

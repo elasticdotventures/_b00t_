@@ -1,0 +1,30 @@
+[b00t]
+name = "cim-gridy"
+type = "repo"
+status = "active"
+hint = "cim-gridy -- power-systems digital-thread vertical slice inside nem-poweragent-lab (fungible-farm). Lab 9 (labs/09-cim-gridy-phase1-3-vertical-slice/) runs Grid2Op + a Bevy App + a native-Rust SysML v2 parser + ufo-types' Satisfies<C> (scryer-prolog-backed) + a TOML/Rhai mission FSM + the DARE optimizer in one process against a real 503-bus CSIRO case, per PRD-0009's INCOSE V-plan (Phases 1-3). Lab 8 (labs/08-cim-gridy-phase0-spikes/) is its five Phase-0 spikes. CLIF/FOL mission-state layer ownership sits with ledgrrr, not this repo -- Lab 9 stays a bare-rhai FSM by design; see PRD-0009's MECE reconciliation before extending mission-state logic here."
+url = "https://github.com/fungible-farm/nem-poweragent-lab"
+keywords = ["cim-gridy", "power-systems", "sysml", "grid2op", "digital-thread", "ufo-types", "incose-v", "bevy"]
+
+[[b00t.usage]]
+description = "Run Lab 9's full vertical-slice check (fixture-based fast path -- what CI runs)"
+command = "just check-lab9"
+
+[[b00t.usage]]
+description = "Run Lab 8's five cim-gridy Phase-0 spikes"
+command = "just check-lab8"
+
+[[b00t.usage]]
+description = "Regenerate Lab 9's narrated tour (GIF/MP4)"
+command = "just tour::tour 9"
+
+[[b00t.usage]]
+description = "Run Lab 9 live against the real grid2op bridge (slower, not the CI fast path)"
+command = "just check-lab9 -- --grid2op-live"
+
+# b00t:map v1
+# summary: cim-gridy -- nem-poweragent-lab's power-systems digital-thread vertical slice (Lab 9) + Phase-0 spikes (Lab 8), PRD-0009 INCOSE V-plan
+# tags: cim-gridy, power-systems, sysml, grid2op, ufo-types, digital-thread, incose-v, bevy
+# tier: frontier
+# cmds: just check-lab9, just check-lab8, just tour::tour 9
+# complexity: 4

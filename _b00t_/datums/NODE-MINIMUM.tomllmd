@@ -1,0 +1,30 @@
+# Node Minimum — canonical system minimum for b00t-managed projects
+# 🤓 This datum is THE single source of truth for Node.js version requirements.
+#    Every project's .nvmrc, package.json engines.node, and any Containerfile
+#    that runs pnpm/npm MUST match this. Scripts that check Node versions
+#    MUST read this datum, not hardcode.
+#
+# nvm: sourced via ~/.bashrc / ~/.bash_profile. `nvm alias default 24` pins
+# the interactive default; non-interactive/CI shells should not assume nvm
+# is on PATH — install/select Node 24 explicitly (setup-node action, apt
+# nodesource, or an explicit nvm install+use in the job).
+#
+# Check current: cat .nvmrc
+# Pin project:   echo 24 > .nvmrc && nvm alias default 24
+# List available: nvm ls
+
+[b00t.node]
+minimum = "24"
+pin_command = "nvm alias default 24"
+file = ".nvmrc"
+container = "docker.io/node:24-slim"
+engines_field = "^24 || ^26 || ^28"
+package_manager = "pnpm"
+lts_codename = "krypton"
+
+# b00t:map v1
+# summary: Canonical Node minimum — Node 24 (LTS krypton), pnpm package manager
+# tags: node, nodejs, 24, minimum, canonical, nvm, .nvmrc, pnpm
+# tier: sm0l
+# cmds: cat .nvmrc, nvm ls
+# complexity: 1

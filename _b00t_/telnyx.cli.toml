@@ -1,0 +1,73 @@
+[b00t]
+name = "telnyx"
+type = "cli"
+hint = "Telnyx agent CLI — manage SMS, voice, fax, numbers, AI assistants, and messaging profiles. Reads TELNYX_API_KEY from globalEnvy (~/.env)."
+desires = "latest"
+keywords = ["telnyx", "sms", "voice", "fax", "phone", "mms", "whatsapp", "stt", "tts", "ai-assistant", "messaging"]
+
+version = "npm ls -g @telnyx/agent-cli --depth=0 2>/dev/null | grep @telnyx/agent-cli"
+version_regex = '@telnyx/agent-cli@(.+)'
+
+[[b00t.usage]]
+description = "Account health overview"
+command = "telnyx-agent status"
+
+[[b00t.usage]]
+description = "List messaging profiles"
+command = "telnyx-agent list-messaging-profiles --json"
+
+[[b00t.usage]]
+description = "List phone numbers"
+command = "telnyx-agent list-phone-numbers --json"
+
+[[b00t.usage]]
+description = "Send SMS"
+command = "telnyx-agent send-sms --from <e164> --to <e164> --text <msg>"
+
+[[b00t.usage]]
+description = "List AI assistants"
+command = "telnyx-agent list-ai-assistants --json"
+
+[[b00t.usage]]
+description = "Look up number info (carrier or caller-name)"
+command = "telnyx-agent lookup-number --phone-number <e164> --type <carrier|caller-name>"
+
+[[b00t.usage]]
+description = "List SIM cards"
+command = "telnyx-agent list-sim-cards --json"
+
+[[b00t.usage]]
+description = "Send fax"
+command = "telnyx-agent fax-send --connection-id <id> --from <e164> --to <e164|sip-uri> --media-url <url>"
+
+[[b00t.usage]]
+description = "Check SMS delivery status"
+command = "telnyx-agent sms-status --id <message-id>"
+
+[[b00t.usage]]
+description = "Make outbound voice call"
+command = "telnyx-agent call-dial --connection-id <id> --from <e164> --to <e164>"
+
+[[b00t.usage]]
+description = "Text-to-speech"
+command = "telnyx-agent tts --text <text> --voice <voice-id>"
+
+[[b00t.usage]]
+description = "Speech-to-text transcribe"
+command = "telnyx-agent stt --audio-url <url>"
+
+[[b00t.usage]]
+description = "AI chat (OpenAI-compatible)"
+command = "telnyx-agent ai-chat --message '{\"role\":\"user\",\"content\":\"<prompt>\"}' --json"
+
+[[b00t.references]]
+name = "Telnyx Developer Docs"
+url = "https://developers.telnyx.com/"
+
+[[b00t.references]]
+name = "Telnyx Agent CLI"
+url = "https://developers.telnyx.com/docs/development/cli/agent-cli"
+
+[[b00t.references]]
+name = "Telnyx Remote MCP"
+url = "https://developers.telnyx.com/docs/development/mcp/remote-mcp"

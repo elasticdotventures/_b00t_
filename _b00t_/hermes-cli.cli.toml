@@ -1,0 +1,86 @@
+# b00t CLI Datum — hermes agent install, detect, configure, update
+# 🤓 hermes is also registered as hermes.agent.toml (agent identity) and
+#    hermes.mcp.toml (MCP server surface). This CLI datum uses the name
+#    "hermes-cli" to avoid suffix-priority collision with hermes.mcp.toml
+#    (Mcp suffix sorts before Cli in DatumType::all_base_suffixes).
+#    Usage: b00t cli install hermes-cli
+#
+#    This runs ALL steps end-to-end: test → install → configure → verify.
+
+[b00t]
+name = "hermes-cli"
+type = "cli"
+trigger_words = ["hermes", "agent", "gateway", "mcp", "nous"]
+desires = "0.21.2"
+install = '''
+set -e
+
+# ── Step 1: Install hermes if not present ─────────────────────────────────
+if command -v hermes &>/dev/null; then
+  echo "✅ hermes already installed: $(hermes --version 2>&1 | head -1)"
+else
+  echo "📦 Installing Hermes Agent..."
+  curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash
+fi
+
+# ── Step 2: Register b00t-mcp in hermes config ────────────────────────────
+# Prefer a central HTTP instance if running; fall back to local stdio
+B00T_MCP_HTTP="${B00T_MCP_URL:-http://127.0.0.1:5273}"
+B00T_MCP_BIN="${B00T_MCP_BIN:-$HOME/.b00t/target/release/b00t-mcp}"
+
+if curl -sf "${B00T_MCP_HTTP}/health" >/dev/null 2>&1 || \
+   curl -sf "${B00T_MCP_HTTP}/" >/dev/null 2>&1; then
+  echo "🔗 Registering b00t-mcp (HTTP central instance at ${B00T_MCP_HTTP})..."
+  echo "y" | hermes mcp add b00t-mcp --url "${B00T_MCP_HTTP}" 2>/dev/null || true
+elif [ -x "$B00T_MCP_BIN" ]; then
+  echo "🔗 Registering b00t-mcp (stdio: ${B00T_MCP_BIN})..."
+  echo "y" | hermes mcp add b00t-mcp --command "$B00T_MCP_BIN" --args "stdio" 2>/dev/null || true
+elif command -v b00t-mcp &>/dev/null; then
+  echo "🔗 Registering b00t-mcp (stdio: $(which b00t-mcp))..."
+  echo "y" | hermes mcp add b00t-mcp --command "$(which b00t-mcp)" --args "stdio" 2>/dev/null || true
+else
+  echo "⚠️  b00t-mcp not found — skipping MCP registration"
+  echo "   Build: cd ~/.b00t && cargo build -p b00t-mcp --release"
+fi
+
+# ── Step 3: Register rust-doc MCP if available ────────────────────────────
+RUSTDOCS_BIN="$HOME/.dotfiles/vendor/rust-docs-mcp-server/target/release/rustdocs_mcp_server"
+if [ -x "$RUSTDOCS_BIN" ]; then
+  echo "🔗 Registering rust-doc MCP server..."
+  hermes mcp add rust-doc --command "$RUSTDOCS_BIN" --args "serde" 2>/dev/null || true
+fi
+
+# ── Step 4: Set sensible defaults ─────────────────────────────────────────
+hermes config set agent.max_turns 250 2>/dev/null || true
+hermes config set delegation.max_concurrent_children 3 2>/dev/null || true
+
+# ── Step 5: Verify ────────────────────────────────────────────────────────
+echo ""
+echo "═══════════════════════════════════════════════════════════════"
+hermes --version 2>&1 | head -1
+echo ""
+echo "MCP servers registered:"
+hermes mcp list 2>&1 | head -10
+echo ""
+echo "Run 'hermes' to start an interactive session."
+echo "═══════════════════════════════════════════════════════════════"
+'''
+update = "hermes update"
+version = "hermes --version"
+version_regex = 'v(\d+\.\d+\.\d+)'
+hint = "Hermes Agent by Nous Research — MCP client/server, messaging gateway, skill system, sub-agent delegation."
+
+[validate]
+command = "hermes --version"
+regex = "Hermes Agent"
+
+[roles]
+required_for = ["operator", "executive"]
+optional_for = ["developer"]
+
+# b00t:map v1
+# summary: hermes full install — test, install, configure b00t-mcp, verify
+# tags: hermes, cli, install, gateway, mcp, nous, agent, configure
+# tier: frontier
+# cmds: b00t cli install hermes-cli, b00t cli detect hermes-cli
+# complexity: 4

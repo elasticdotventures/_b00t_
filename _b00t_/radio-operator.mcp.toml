@@ -1,0 +1,12 @@
+[b00t]
+name = "radio-operator"
+type = "mcp"
+hint = "Radio operator tools for RTL-SDR hide-and-seek"
+requires_sudo = false
+
+[[b00t.mcp.stdio]]
+transport = "stdio"
+args = ["/home/brianh/radio-hack/scripts/mcp_radio_server.py"]
+command = "/home/brianh/radio-hack/.venv/bin/python"
+priority = 0
+requires = []

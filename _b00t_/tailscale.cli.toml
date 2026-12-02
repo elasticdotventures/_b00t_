@@ -1,0 +1,21 @@
+[b00t]
+name = "tailscale"
+type = "cli"
+hint = "Tailscale — mesh VPN client, used for firewall/CGNAT-independent access to Vultr-hosted nodes (see terraform/b00t/tailscale.tf). Separate from the Tailscale Terraform provider, which manages tailnet keys/ACLs, not the local client."
+desires = "latest"
+keywords = ["vpn", "networking", "corporate"]
+
+version = "tailscale version | head -1"
+version_regex = '(\d+\.\d+\.\d+)'
+
+[[b00t.usage]]
+description = "Check connection status / peer list"
+command = "tailscale status"
+
+[[b00t.usage]]
+description = "Join the tailnet"
+command = "tailscale up --authkey=<key> --hostname=<name>"
+
+[[b00t.references]]
+name = "Tailscale CLI reference"
+url = "https://tailscale.com/kb/1080/cli"

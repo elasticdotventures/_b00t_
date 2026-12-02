@@ -1,0 +1,45 @@
+[b00t]
+name = "bicep-ext-microsoftgraph"
+type = "cli"
+hint = "Microsoft Graph Bicep extension — official Microsoft extension letting Bicep declare Entra ID objects (applications, servicePrincipals, groups, federatedIdentityCredentials, ...) that plain ARM/Bicep can't represent (Graph objects live outside Azure Resource Manager)."
+desires = "1.0.0"
+keywords = ["azure", "bicep", "entra", "ms365", "graph", "corporate"]
+depends_on = ["bicep.cli"]
+
+# 🤓 (2026-08-30) Registered/consumed via bicepconfig.json's `extensions` map, not a
+# separate binary — `az bicep restore` fetches the type package from the Microsoft
+# Artifact Registry (mcr.microsoft.com) referenced there. First real use:
+# PromptExecution/infrastructure's bicep/entra/ledgrrr-github-signing.bicep, mapping
+# the click-ops "ledgrrr-github-signing" app registration + its GitHub Actions OIDC
+# federated credentials. No export/decompile path exists for Graph objects (unlike
+# ARM's `az group export` + `az bicep decompile`) — must be hand-authored from
+# `az ad app show` / `az ad app federated-credential list` output.
+install = '''
+# In bicepconfig.json, alongside the .bicep files:
+#   { "extensions": { "microsoftGraphV1": "br:mcr.microsoft.com/bicep/extensions/microsoftgraph/v1.0:1.0.0" } }
+# Then in the .bicep file: `extension microsoftGraphV1`
+az bicep restore --file <name>.bicep --force
+'''
+
+version = "az bicep build --file <name>.bicep --stdout > /dev/null"
+version_regex = 'microsoftgraph/v1\.0:(\d+\.\d+\.\d+)'
+
+[[b00t.usage]]
+description = "Restore/fetch the extension type package referenced in bicepconfig.json"
+command = "az bicep restore --file main.bicep --force"
+
+[[b00t.usage]]
+description = "Build/typecheck a Bicep file using the extension (does not deploy)"
+command = "az bicep build --file main.bicep --stdout"
+
+[[b00t.usage]]
+description = "Deploy (mutating Graph write — review carefully, no what-if support for Graph resources)"
+command = "az deployment group create --resource-group <rg> --template-file main.bicep"
+
+[[b00t.references]]
+name = "Microsoft Graph Bicep — overview"
+url = "https://learn.microsoft.com/en-us/graph/templates/bicep/overview-bicep-templates-for-graph"
+
+[[b00t.references]]
+name = "Microsoft Graph Bicep — interactive quickstart (resource schemas)"
+url = "https://learn.microsoft.com/en-us/graph/templates/bicep/quickstart-create-bicep-interactive-mode"

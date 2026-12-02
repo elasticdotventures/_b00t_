@@ -1,0 +1,24 @@
+[b00t]
+name = "bicep-ext-github"
+type = "cli"
+hint = "GitHub Bicep extension (community, Anthony C. Martin) — manage GitHub repo/org objects (secrets, environments, variables, branch protection) declaratively from Bicep. Potential utility: this org's GitHub Actions OIDC federated-credential work (bicep-ext-microsoftgraph.cli's ledgrrr-github-signing mapping) only covers the Entra side — the matching GitHub-side repo/environment config is still click-ops."
+desires = "latest"
+keywords = ["bicep", "github", "ci", "iac", "corporate"]
+depends_on = ["bicep.cli", "gh.cli"]
+
+# 🤓 (2026-08-30) Community extension, not Microsoft-published — vet the registry
+# source and pin a specific version before relying on it for anything real. Surveyed
+# for utility, not yet adopted anywhere in PromptExecution/infrastructure.
+install = '''
+# bicepconfig.json extensions map needs this extension's registry ref (community-
+# published, not under mcr.microsoft.com/bicep/extensions/* — confirm current
+# location/version before use, community extension registries move).
+az bicep restore --file <name>.bicep --force
+'''
+
+version = "az bicep version"
+version_regex = 'Bicep CLI version (\d+\.\d+\.\d+)'
+
+[[b00t.references]]
+name = "Power Up Your Infrastructure with Bicep Extensions (survey incl. GitHub extension)"
+url = "https://msftplayground.com/2025/09/bicep-extensions"

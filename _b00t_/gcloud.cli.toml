@@ -1,0 +1,38 @@
+[b00t]
+name = "gcloud"
+type = "cli"
+hint = "Google Cloud CLI — GCP resource management, and the current source of truth for most non-Azure/non-AWS secrets via GCP Secret Manager (config-global-* pattern, resolved in Terraform via terraform/modules/secretEnvy)"
+desires = "latest"
+keywords = ["gcp", "google-cloud", "secrets", "corporate"]
+
+# 🤓 (2026-08-30) gcloud's OWN CLI auth (`gcloud auth login`) and Application Default
+# Credentials (`gcloud auth application-default login`) are separate credential stores that can
+# drift out of sync — ADC can still work (e.g. `gcloud auth application-default print-access-token`
+# succeeds) while the CLI's own session needs interactive reauth (`gcloud secrets versions
+# access ...` / `gcloud secrets list` fail with "Reauthentication failed. cannot prompt during
+# non-interactive execution"). terraform/modules/secretEnvy's export-gcloud-dotenv.sh shells out
+# to the CLI form (`gcloud secrets list`/`gcloud secrets versions access`), so ADC alone is not
+# sufficient to unblock a `tofu plan` that reads GCP-backed secrets — the CLI session itself needs
+# `gcloud auth login` run interactively by a human when this happens.
+install = '''
+curl https://sdk.cloud.google.com | bash
+'''
+
+version = "gcloud version --format='value(Google Cloud SDK)'"
+version_regex = '(\d+\.\d+\.\d+)'
+
+[[b00t.usage]]
+description = "Check active account"
+command = "gcloud config get-value account"
+
+[[b00t.usage]]
+description = "Interactive re-auth (when CLI-level 'Reauthentication failed' errors appear)"
+command = "gcloud auth login"
+
+[[b00t.usage]]
+description = "Read a secret (used by this org's secretEnvy Terraform module)"
+command = "gcloud secrets versions access latest --secret=<secret-name>"
+
+[[b00t.references]]
+name = "gcloud CLI reference"
+url = "https://cloud.google.com/sdk/gcloud/reference"

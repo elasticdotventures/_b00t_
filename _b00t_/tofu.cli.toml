@@ -1,0 +1,31 @@
+[b00t]
+name = "tofu"
+type = "cli"
+hint = "OpenTofu — this org's IaC tool for AWS/GCP/Vultr/Cloudflare/Tailscale resources (PromptExecution/infrastructure repo). NOT used for the MS365/Entra ecosystem — that's Bicep/ARM (see bicep.cli), an explicit operator decision, not an oversight."
+# Bumped from 1.10.x after infra#180 hit a live credential_process
+# re-invocation storm (~1/sec, never converging) running `tofu plan` against
+# a SPIRE-federated AWS profile - aws-sdk-go-v2's processcreds provider only
+# caches when explicitly wrapped in aws.CredentialsCache, and it's unclear
+# whether OpenTofu's S3 backend / provider credential resolution does that
+# consistently. 1.12.6 also carries two real security fixes (OCI redirect
+# credential leak, high-CPU/memory DoS in state-backend URL resolution) so
+# the bump stands regardless of whether it turns out to fix the caching gap
+# - infra's own script now caches independently either way (see
+# spire-aws-credential-process.sh in PromptExecution/infrastructure).
+desires = "1.12.x"
+keywords = ["iac", "terraform", "aws", "gcp", "vultr", "corporate"]
+
+version = "tofu version -json | jq -r .terraform_version"
+version_regex = '(\d+\.\d+\.\d+)'
+
+[[b00t.usage]]
+description = "Plan (always review before apply — several resources in this org's stack force-replace on innocuous-looking changes)"
+command = "tofu plan"
+
+[[b00t.usage]]
+description = "Apply a saved plan"
+command = "tofu apply <plan-file>"
+
+[[b00t.references]]
+name = "OpenTofu documentation"
+url = "https://opentofu.org/docs/"

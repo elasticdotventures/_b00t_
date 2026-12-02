@@ -1,0 +1,25 @@
+[b00t]
+name = "bicep-ext-keyvault"
+type = "cli"
+hint = "Key Vault Bicep extension (community, Anthony C. Martin) — data-plane Key Vault access (read/write secret values) from Bicep, distinct from the built-in ARM Microsoft.KeyVault/vaults management-plane resource type. Potential utility: this session's 'central agent password registry, could we use Azure?' discussion pointed at Key Vault — vault-mrrjsj9a already exists click-ops in the tenant (bicep/tenant/rg-promptexec-global-east.bicep)."
+desires = "latest"
+keywords = ["bicep", "keyvault", "secrets", "iac", "corporate"]
+depends_on = ["bicep.cli"]
+
+# 🤓 (2026-08-30) Community extension, not Microsoft-published — vet the registry
+# source and pin a specific version before relying on it for anything real,
+# especially since this one handles actual secret values. Surveyed for utility
+# (agent password registry angle), not yet adopted anywhere in this repo.
+install = '''
+# bicepconfig.json extensions map needs this extension's registry ref (community-
+# published, not under mcr.microsoft.com/bicep/extensions/* — confirm current
+# location/version before use).
+az bicep restore --file <name>.bicep --force
+'''
+
+version = "az bicep version"
+version_regex = 'Bicep CLI version (\d+\.\d+\.\d+)'
+
+[[b00t.references]]
+name = "Power Up Your Infrastructure with Bicep Extensions (survey incl. Key Vault extension)"
+url = "https://msftplayground.com/2025/09/bicep-extensions"

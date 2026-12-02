@@ -1,0 +1,491 @@
+# dgx-pers0nal-jdx-b00t-harm0nies — canonical reference datum for the
+# jdx ↔ b00t conceptual harmony map, written for the dgx-pers0nal profile
+# (a titan-of-rust personal hive node with specific tooling preferences and
+# default configuration). Follows type="reference" precedent (#754, #769, #786).
+#
+# 🤓 Ontological alignment: each c0ncept below is stated lac0nic (0-notation,
+#    l33t is CAN0NICAL), then EXPANDED logically — definition → why it is
+#    robust (emergent property) → how it is actually implemented today
+#    (merged code paths, live datums, registered tasks). Tidiness rule:
+#    nothing is presented that is not either merged, live-verified, or
+#    task-registered. Verified against live hive state 2026-09-27.
+
+[b00t]
+name = "dgx-pers0nal-jdx-b00t-harm0nies"
+type = "reference"
+hint = "jdx ecosystem (mise/usage/hk/fnox/mr-boxington/pitchfork) assimilated into b00t primitives — c0ncept reference for 0ntological alignment: assim1late, datum, p0lyseme, ur1/0ne1, usage.kdl, m1se br1dge, hk h00ks, git-bl0b st0re, waterfall dwiw, lac0nic m0de, system0ne classifier, s0ul sc0pe, b00tyverse, err0r l0g + trybal remed1at10n — with dgx-pers0nal tooling preferences and default configuration."
+keywords = ["jdx", "mise", "usage", "kdl", "hk", "fnox", "mr-boxington", "pitchfork", "dgx", "assimilate", "datum", "polyseme", "urd", "systemone", "jev", "soul", "laconic", "harmonies", "ontology"]
+
+[references]
+mise          = "https://mise.jdx.dev/"
+usage         = "https://github.com/jdx/usage"
+kdl           = "https://kdl.dev/"
+hk            = "https://github.com/jdx/hk"
+fnox          = "https://github.com/jdx/fnox"
+mr_boxington  = "https://github.com/jdx/mr-boxington"
+pitchfork     = "https://github.com/jdx/pitchfork"
+usage_b00t    = "https://github.com/elasticdotventures/jdx-usage-b00t"
+adr_001       = "docs/adr/001-usage-integration-boundary.md"
+issue_1336    = "https://github.com/elasticdotventures/_b00t_/issues/1336"
+issue_1337    = "https://github.com/elasticdotventures/_b00t_/issues/1337"
+pr_1348       = "https://github.com/elasticdotventures/_b00t_/pull/1348"
+
+# ═══════════════════════════════════════════════════════════════════════════
+# C0NCEPTS — terse laconic learn entries, logically expanded
+# ═══════════════════════════════════════════════════════════════════════════
+
+[[concept]]
+id      = "assim1late"
+terse   = "b00t grok assimilate -t <topic> --source-url <ur1> [--enhanced --depth N] — url → fetch → sm0l c0ncept extract → gzip git-bl0b → datum TOML."
+expand  = """
+Content-addressed memory ingestion. The datum is the POINTER (metadata,
+provenance, validation); the payload lives ONLY in the git object store.
+Robustness logic: (1) immutability — a git blob hash cannot drift, so
+provenance is structural, not promised; (2) dedup — source_url is the
+anchor, identical sources collapse; (3) graceful degradation — the
+enhanced pipeline (ContentRouter → ConceptExtractor → CrawlEngine →
+IndexDispatcher) treats every backend as optional: sm0l down ⇒ 0 concepts
+but assimilation completes; irontology down ⇒ RAGLight ingests instead.
+A pipeline that cannot fully fail is the only honest way to ingest an
+unreliable web. Emergent property: the hive's knowledge grows monotonically
+even while its backends flap.
+"""
+impl    = """
+MERGED: b00t-cli/src/commands/grok.rs (handle_assimilate) +
+b00t-cli/src/assimilate/{content_router,crawl_engine,index_dispatcher}.rs.
+LIVE: ~/.b00t/_b00t_/mise-c4b77116.datum.toml (blob 77dc2b32f944, verified
+git cat-file -e). 🚩 KNOWN BUG task #59: writer template omits [b00t]
+section ⇒ fails own `datum validate`; live datum patched via
+`b00t patch apply`, convention exists in agent_framework-51402821.datum.toml.
+"""
+
+[[concept]]
+id      = "datum"
+terse   = "typed capability atom: [b00t] name/type/hint required; lint = `b00t datum validate <name>`; gates = health-check/govern; scaffold emits minimal valid."
+expand  = """
+Schema-is-type-code-enforced at the file layer: a datum that does not parse
+against BootDatum does not exist to the hive. The same invariant the
+DataFramerr PRD demands of dataframes (types enforced by code, not
+convention) — datum↔Arrow-schema duality: every datum table COULD project
+to a typed RecordBatch because validity is already machine-checked.
+Robustness logic: validate is cheap, local, deterministic ⇒ it belongs in
+h00ks (hk pre-commit), not in review. Unknown fields warn, missing required
+fields error — Postel at the schema layer: liberal reads, conservative
+writes. Emergent property: `all datum lints must pass` becomes a git-hook
+invariant, so the graph is always queryable — DWIW search never surfaces
+broken atoms.
+"""
+impl    = """
+MERGED: b00t-cli/src/commands/datum.rs (validate/health-check/govern/
+scaffold/search/filter/graph), b00t-cli/src/boot_datum.rs
+(KNOWN_B00T_KEYS, is_known_content_tag: okr|prd|pattern|datum|reference|
+learn|...), datum_types.rs (DatumType macro, from_type_token/from_filename).
+VERIFIED LIVE: mise.cli.toml passes; assimilated datum patched to pass.
+"""
+
+[[concept]]
+id      = "p0lyseme"
+terse   = "one token, many meanings, resolved by context — github:// url → scaffold handler; -v → BANNED as verbose sh0rt (p0lyseme version|verbose, non-temp0ral ambiguity)."
+expand  = """
+Polysemy is the hive's naming hazard AND its compression engine. l33t
+0-notation is not decoration: it is a disambiguating namespace (b00t≠boot,
+ur1≠url, 0ne1≠only) that makes tokens greppable to exactly one concept.
+Strategic syntax search exploits this: filter by canonical spelling and
+every hit is on-topic — errors in search results mean something (either a
+real polyseme collision or a misspelling, both actionable). The -v rule
+follows: -v is temporally ambiguous (version at noun position, verbose at
+flag position) ⇒ verbose is --verbose only, lac0nic is the default.
+Robustness logic: a CLI where every short flag has ONE meaning across all
+surfaces is learnable by sm0l models — ambiguity is a token-budget tax.
+"""
+impl    = """
+MERGED: b00t-cli/src/polyseme.rs (github url → polyseme scaffold, invoked
+from handle_assimilate type-detect). OPEN: task #62 audit — sweep all clap
+surfaces for -v collisions. CANON: AGENTS.md lac0nic doctrine.
+"""
+
+[[concept]]
+id      = "ur1-0ne1"
+terse   = "universal resource descr1ptor: github://owner-repo (b00t ur1 format) — 0ne1 canonical URI per resource; dedup anchor + graph join key."
+expand  = """
+Every resource the hive touches gets exactly one canonical descriptor:
+github://jdx-usage, github://jdx-mise, https://mise.jdx.dev/ for web
+origins. Robustness logic: assimilate's source_url dedup, the datum graph's
+edges, and b00tyverse vendor registration ALL key on the same string ⇒
+identity is transitive across subsystems without a mapping table. 0ne1 is
+the descriptor instance; ur1 is the format. Emergent property: 'what do we
+know about X' is one graph walk from X's URI — no name-resolution layer to
+rot. Convention: URIs in datums are written in the ur1 form so polyseme
+search and ontology export see identical tokens.
+"""
+impl    = """
+LIVE CONVENTION: [references] block above uses bare https; datum bodies
+(jev.model, agent_framework) reference github:// style in comments and
+source_url fields. Parse support: polyseme.rs parse_github_repo_url.
+Formalization (ur1 scheme registry) rides with FLAT-TOPIC phase 1 (task #60).
+"""
+
+[[concept]]
+id      = "usage-kdl"
+terse   = "jdx/usage: CLI grammar as KDL spec (kuddly document language); ADR-001 boundary — b00t 0wns datums, m1se 0wns env+tasks, usage 0wns the CLI c0ntract."
+expand  = """
+The introspectively generative layer: ONE KDL spec generates docs,
+completions, man pages, and SDK clients. Inverted authority: today CLI
+surface is hand-written clap and documented after; with usage, the datum
+carries the grammar and the surface is GENERATED — b00t becomes
+code-authoritative in the literal sense (the spec is the code's source).
+FLAT-TOPIC.t0ml.kdl: rework .cli datums so <topic>.cli.toml gains
+[b00t.usage_spec] { path, source, generator, sha256 } pointing at
+usage/<topic>.usage.kdl — provenance-hashed so drift between grammar and
+datum is detectable by lint. Robustness logic: usage stays OPTIONAL
+(runtime passthrough, never a build dep) ⇒ b00t builds even with the whole
+jdx ecosystem absent; when present, `b00t usage lint|generate` validates
+every datum's grammar in CI. Interop escape hatch: vendor fork
+github://jdx-usage-b00t (elasticdotventures) when upstream needs b00t-aware
+patches — fork-fix-forward, never silent workaround.
+"""
+impl    = """
+MERGED phase 0 (#1337, commit de56ede0): _b00t_/usage.cli.toml datum,
+hidden `b00t usage` passthrough, ADR-001, mise registration includes
+b00t-usage-validate/generate tasks; NO usage crate in default build.
+OPEN: task #60 = phase 1 FLAT-TOPIC.toml.kdl rework.
+"""
+
+[[concept]]
+id      = "m1se-br1dge"
+terse   = "hidden `b00t mise` passthrough + `b00t mise --register [--dry-run] [--global]` — idempotently writes b00t integration tasks into mise.toml."
+expand  = """
+Two-source-of-truth resolution without duplication: mise remains authority
+for tool pins/env/tasks (runtime), b00t remains authority for capability
+datums/policy/evidence (governance). The bridge is a passthrough (b00t mise
+⇒ mise.cli datum ⇒ real mise binary) plus a generator (--register writes a
+b00t-owned block into mise.toml, stripped+regenerated on each run ⇒
+idempotent, Git-diffable, never hand-edit-conflicting). Robustness logic:
+registration is declarative and repeatable, so ANY machine (dgx-pers0nal
+included) converges to the same task surface with one command — the hive
+config is reproducible, not curated. Emergent property: mise's own daemons
+(pitchfork) and task watcher inherit b00t tasks for free — supervision
+without b00t writing a supervisor.
+"""
+impl    = """
+MERGED (#1336, commit dfaa74ef): b00t-cli/src/commands/mise.rs (218 lines,
+6 tests: strip/noop/generate/idempotent/dry-run), _b00t_/mise.cli.toml.
+LIVE: mise 2026.9.13 installed; `b00t mise --help` passthrough verified
+through MCP this session.
+"""
+
+[[concept]]
+id      = "hk-h00ks"
+terse   = "jdx/hk: Rust git-h00k runner → b00t h00k target; pre-commit/pre-push become the enforcement p0int where all datum lints must pass."
+expand  = """
+Hooks are where policy meets inevitability: review can be skipped, a
+pre-commit gate cannot. The b00t pre-push hook already does package
+selection (changed ∪ reverse-dependants — witnessed live this session:
+'[pre-push] selected packages: b00t-cli b00t-mcp b00t-pyverse b00t-admin')
+— that is dependency-graph-aware test scoping, the exact primitive
+mr-boxington formalizes as a cache. Robustness logic: hk gives b00t a
+single Rust-native hook binary (no shell-script zoo), configured from
+datums ⇒ hooks are themselves typed, lintable, versioned. The assimilate
+writer bug (#59) is the proof-of-need: a datum-lint hook would have caught
+it at commit time, not at assimilation time. Emergent property: hook targets
+compose — datum validate + cargo test-scoped + secret-scan (fnox) run as
+one hk pipeline with shared caching.
+"""
+impl    = """
+LIVE: b00t pre-push package-selection hook (observed pushing task/58).
+MERGED adjacent: hook_engine (learn.rs hook_learn dispatch), pre-commit
+'.gitmodules OK' check. OPEN: hk.cli datum assimilation + hk as canonical
+runner (rides #60 phase-1 tooling sweep).
+"""
+
+[[concept]]
+id      = "mr-b0xingt0n"
+terse   = "jdx/mr-boxington: build-cache runners — f0rmalizes the shared-target-dir primitive into cached, dependency-scoped CI/local builds."
+expand  = """
+b00t already lives the primitive: CARGO_TARGET_DIR=$HOME/.cache/b00t-cargo-
+target shared across ALL worktrees (per-shell env, NEVER checked-in config —
+CI runs as another user and a committed absolute target-dir breaks it,
+elasticdotventures/_b00t_#964). mr-boxington generalizes: cache keyed by
+the same (changed ∪ reverse-dependants) selection the pre-push hook
+computes ⇒ builds pay only for the delta. Robustness logic: worktree
+discipline (real disk, never /tmp — tmpfs has hit 0 bytes mid-build) +
+shared cache + scoped selection = parallel agents building simultaneously
+without RAM/disk contention. Emergent property: the hive can afford
+frontier-tier verification (full 1699-test suites in 154s warm) on every
+task, because warm builds are cheap — verification-before-done stops being
+a budget problem.
+"""
+impl    = """
+LIVE PRIMITIVE: shared CARGO_TARGET_DIR (verified: 6-test + 1699-test runs
+this session, warm). OPEN: mr-boxington.cli datum + runner integration
+(follows hk datum pattern; no task yet — low urgency, primitive already
+works)."""
+
+[[concept]]
+id      = "fn0x-secret"
+terse   = "jdx/fnox → `b00t secret` alias — FUTURE unless necessary; secrets live in fn0x vaults, datums hold references, disclosure gate guards writes."
+expand  = """
+The secret boundary is already architected, just not yet backed: 
+record_lesson_scoped(--global) routes writes through a disclosure-safety
+gate (bouncer wordlist → sm0l reviewer; SENSITIVE verdict blocks unless
+--force; attempts logged to events.jsonl either way). fnox slots in as the
+vault backend behind that gate: `b00t secret` resolves references, never
+inlines values; ObfuscatedStr (XOR+base64 grep-resistance, NOT crypto —
+PRD-DATAFRAMERR is explicit) covers at-rest tokens until fnox lands.
+Robustness logic: prioritize-later is correct because the gate (policy)
+exists and the vault (storage) is swappable — policy without storage still
+prevents leaks into lessons/datums; storage without policy leaks through
+workflow. Emergent property: once fnox-backed, the same gate enforces
+secret hygiene for every agent write path uniformly.
+"""
+impl    = """
+MERGED: disclosure gate (#1101, lfmf.rs record_lesson_scoped +
+run_disclosure_gate), ObfuscatedStr spec (PRD-DATAFRAMERR §2). OPEN:
+`b00t secret` alias + fn0x.cli datum — explicitly FUTURE per operator
+directive unless it becomes the easier path.
+"""
+
+[[concept]]
+id      = "p1tchf0rk"
+terse   = "jdx/pitchfork: project-specific services/daemons (mise `daemons` rides it) → supervises the hive's local backends so 'degraded' becomes 'recovered'."
+expand  = """
+This session produced the exact evidence: assimilate --enhanced degraded
+TWICE — sm0l extraction (vllm localhost:8001 down ⇒ 0 concepts) and
+irontology ingest (HelixDB localhost:6969 down ⇒ RAGLight fallback). Graceful
+degradation kept the pipeline honest, but nothing RESTARTED the backends.
+pitchfork is the missing organ: declare services per-project, mise/pitchfork
+supervise them, and the enhanced pipeline runs at full power by default.
+Robustness logic: services declared as configuration (not tribal
+'remember to start vllm') survive agent turnover and machine reboots — the
+same reproducibility argument as mise --register, applied to processes
+instead of tasks. Emergent property: with services supervised, the sm0l
+tier becomes reliable infrastructure, which makes sm0l-gated features
+(concept extraction, lesson review, summarization) trustworthy enough to
+put in h00ks.
+"""
+impl    = """
+LIVE SURFACE: mise 2026.9.13 `daemons` subcommand (pitchfork-backed,
+observed in mise --help this session). OPEN: pitchfork service definitions
+for vllm-sm0l:8001 + helixdb:6969 + raglight in dgx-pers0nal profile
+(rides #60 tooling sweep; no separate task — profile config, not code).
+"""
+
+[[concept]]
+id      = "system0ne-jev"
+terse   = "TypeSafe Jev (jev-systemone.ai): typed probabilistic decisions n0ul|ch0ice|sc0re — smart if-statements, NOT text generati0n; → s0ul-sc0pe classifier."
+expand  = """
+System One = bounded semantic judgement with typed outputs: n0ul answers
+binary propositions as P(0-1) (the probability IS the confidence — no
+separate field, one less thing to misread); ch0ice picks from ≤255 options
+with per-option probabilities (include an 'other' escape when the taxonomy
+may not be exhaustive); sc0re places on 2-10 CONCRETE ordered levels
+(probability-weighted, may fall between levels). The soul-scope application:
+record_lesson_scoped currently takes scope as a caller-supplied flag
+defaulting to repo — a jev ch0ice over {repo, global, other:ask} fed with
+lesson attributes (topic, body, tags, repo-vs-hive-wide relevance) makes
+memory placement a typed probabilistic decision instead of a silent
+default. Robustness logic: mis-scoped lessons are cross-hive memory leaks
+(repo-local knowledge trapped global, or global noise polluting repos); a
+classifier with per-option probabilities lets the gate DEMAND high
+confidence for global writes and fall back to human ask on ambiguity —
+asymmetric caution matching asymmetric risk. Emergent property: the same
+ch0ice primitive generalizes to datum-type classification, task-priority
+assignment, and trust-grading of web sources.
+"""
+impl    = """
+LIVE DATUM: ~/.b00t/_b00t_/jev-systemone.ai.toml + jev.model.toml
+([models.noul|choice|score], env TYPESAFE_API_BASE/KEY are PLACEHOLDERS —
+fill from docs.typesafe.ai before connection). OPEN: task #61 (classifier
+integration into lfmf scope path). Ref: gist.github.com/pjburnhill/
+adf8d28efcad9df037bfdece178ef965.
+"""
+
+[[concept]]
+id      = "s0ul-sc0pe"
+terse   = "s0ul = agent's durable identity st0re (SOUL.tomllm + soul.db + DataFramerr tables); sc0pe = the write boundary rep0|gl0bal — placement is a typed decisi0n, not a default."
+expand  = """
+The soul is where the hive keeps what an agent IS (tables, cursors, alarms
+per PRD-DATAFRAMERR) versus what it KNOWS (lessons/datums). Scope is the
+membrane: repo-scoped writes stay in the project's soul, global writes
+enter the shared hive memory and pass the disclosure gate. Robustness
+logic: append-only frames + durable cursors mean soul state is CRDT-safe
+and survives sessions; classification-at-write-time (system0ne) plus
+gate-at-global-boundary (bouncer+sm0l) gives defense in depth — probabilistic
+placement, deterministic review. Emergent property: souls become
+queryable dataframes (DataFramerr backends: Tomllmd/Neumann/Sqlite, future
+Arrow/Parquet) ⇒ an agent's identity is OLAP-analyzable — the hive can
+audit its own memory topology.
+"""
+impl    = """
+MERGED: b00t-c0re-lib/src/soul_dataframerr.rs + b00t-cli/src/commands/soul.rs
+(files exist; PRD status string lags reality), lfmf scope gate (#1101).
+OPEN: task #61 classifier; DataFramerr DuckDB/DataFusion/Parquet-Arrow
+backend (awaiting operator shape decision B/C/D).
+"""
+
+[[concept]]
+id      = "waterfall-dwiw"
+terse   = "learn search cascade: full phrase → per-t0ken → research-s0ul queue; a hard 'n0' only when EVERY level misses — absence becomes a task."
+expand  = """
+DWIW = do-what-I-mean fanout (DatumSearchSource w=3 keyword + 
+GraphAdjacencySource w=2 horn-FOL, collated by key, scores accumulate,
+best trust wins). The waterfall makes multi-word topics first-class: join
+positionals into one phrase, try it, then cascade per-token, stop at first
+non-empty. Robustness logic: total-miss does NOT return nothing — it queues
+research-soul: <topic> and bails with the queue visible, so the graph
+self-heals: every failed search seeds its own future answer. The miss IS
+the data. Emergent property: search-failure logs become the hive's
+curriculum (research-soul tasks 46/56/57 in the live queue are exactly
+prior misses). sm0l gate: >50 results ⇒ summarized, because agent context
+is precious and raw dumps train nobody.
+"""
+impl    = """
+MERGED (PR #1348, commit bf718bbf): learn.rs resolve_topic + 
+waterfall_queries + handle_dwiw cascade; 6 unit tests; 1699/1699 suite
+green; E2E verified 'learn typesafe systemone' → jev-systemone.ai (5
+results, live 1832-triple graph). Deployment: pending PR merge (installed
+0.10.5 binary still single-positional until then).
+"""
+
+[[concept]]
+id      = "lac0nic-m0de"
+terse   = "default = reduce c0ntext; --verbose 0pt-in; NEVER sh0rt -v; every t0ken must earn its place."
+expand  = """
+Context is the hive's scarcest resource: KV-cache stability demands
+identical boilerplate prefixes, and every wasted token in a worker prompt
+is multiplied across every agent instantiation. lac0nic is therefore an
+alignment property, not a style preference — 'reduce context' is the
+definition. The -v ban is its ergonomic corollary: -v is a polyseme
+(version|verbose) whose meaning depends on temporal position; ambiguity
+costs sm0l models misroutes, so verbose is --verbose only, unconditionally.
+Robustness logic: RFC-2117-precise, laconic, direct output compresses
+better AND parses better — the same string serves human, sm0l classifier,
+and grep. Emergent property: compressed output contracts (PASS|FAIL:
+<5-line excerpt> from sm0l tier) make multi-agent orchestration affordable
+— executives never drown in worker raw output.
+"""
+impl    = """
+CANON: AGENTS.md (whoami boilerplate: 'speak RFC 2117 precision: laconic,
+direct'; cognitive-tier output contracts; --concise flags on learn).
+OPEN: task #62 (-v collision audit across clap surfaces).
+"""
+
+[[concept]]
+id      = "b00tyverse"
+terse   = "vend0r fork tree: `assimilate --b00tyverse` registers datum + vend0r submodule; github://jdx-usage-b00t = interop fork when upstream needs b00t-aware patches."
+expand  = """
+Fork-fix-forward as a first-class primitive: when a jdx tool needs a
+b00t-aware change, the fork lives under elasticdotventures (jdx-usage-b00t),
+the datum records BOTH the upstream ur1 and the fork, and the vendor tree
+pins the submodule — provenance survives the fork. Robustness logic: the
+isolate-before-filing rule (AGENTS.md 🤓 2026-08-22, HelixDB #101 false
+report) applies symmetrically: reduce to minimal standalone repro OUTSIDE
+b00t before forking or filing; a fork without an isolated repro is probably
+masking our own stale pin. Emergent property: the vendor tree becomes a
+typed dependency graph (datums describe forks, submodules pin them) —
+supply-chain state is queryable, not archived.
+"""
+impl    = """
+MERGED: assimilate --b00tyverse flag (register_b00tyverse: datum + vendor
+submodule), polyseme github-repo scaffold. LIVE: vendor/ tree with
+l3dg3rr, irontology-mcp, tomllm etc.; vendor/ledgrrr is the gitignored
+non-submodule exception (symlink remedy recorded in learn/worktree.md
+this session). OPEN: jdx-usage-b00t fork activation only if usage phase 1
+(#60) hits upstream friction.
+"""
+
+[[concept]]
+id      = "git-bl0b-st0re"
+terse   = "payload in git 0bject st0re only (gzip), datum h0lds git_hash; validate = `git cat-file -e`; filesystem carries p0inters, never c0ntent."
+expand  = """
+The cheapest content-addressed store that already exists in every repo.
+Robustness logic: (1) integrity — hash verification is one command, CI-able,
+no trust in the writer; (2) compression — 4797→2158 bytes observed on the
+mise assimilation; (3) history — blob writes are git objects, so recovery
+and audit come free; (4) locality — datum TOML stays small and grep-fast
+while payloads stay large and dedup'd. The [validation].validate field
+stores the exact command as data ⇒ the datum is self-testing: any lint
+pass can execute its own proof. Emergent property: assimilated web content
+gets versioning semantics identical to code — knowledge and source share
+one integrity model.
+"""
+impl    = """
+MERGED: grok.rs store_as_git_blob_bytes + validate_git_blob; template
+emits [validation].validate with ~ expansion honored by datum validate.
+LIVE: blob 77dc2b32f944 verified this session.
+"""
+
+[[concept]]
+id      = "err0r-l0g-trybal"
+terse   = "err0rs mean s0mething: filter, log the event, 0ffer the failure ledger at the end; gl0bal trybal remed1at10ns mem0ized (lfmf / learn --record)."
+expand  = """
+Failure is the hive's training corpus (trace-or-filler: one executed
+PASS/FAIL evidence line is worth fifty narrative rows). The discipline:
+every command failure gets (a) classified — real bug vs environment vs
+operator error; (b) remediated — fixed, worked around with the workaround
+named, or task-registered; (c) memoized — non-obvious remedies go to
+lessons IMMEDIATELY (the worktree/ledgrrr symlink lesson this session),
+because the next agent's context window should not pay for this one's
+debugging. Robustness logic: verify-after-write for lessons (known-broken
+vector backend prints ✅ even on failed persist — file store is truth);
+telemetry jsonl + events.jsonl give the audit trail. Emergent property:
+the failure ledger presented at task end is not a confession, it is the
+session's most reusable output — every row is either a fix, a task, or a
+lesson.
+"""
+impl    = """
+MERGED: lfmf record/search (durable-first filesystem store, lfmf.rs:243
+'🤓 Durable-first' comment), telemetry jsonl, events.jsonl, exec-log
+(b00t sh). LIVE THIS SESSION: worktree lesson recorded + file-verified at
+~/.b00t/learn/worktree.md:43. 🚩 KNOWN-BROKEN: lesson --search renders
+bodies empty (display bug; store durable); lfmf-telemetry.jsonl not
+appended by 0.10.5 record (gap).
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# DGX-PERS0NAL — tooling preferences + default configuration
+# (titan-of-rust personal hive node; reproducibility over curation)
+# ═══════════════════════════════════════════════════════════════════════════
+
+[dgx_personal]
+philosophy = """
+One command to converge: `b00t mise --register` + `mise install` + hk hook
+activation. Everything else is datum-driven — preferences are data, not
+shell history. lac0nic default, --verbose explicit, -v never.
+"""
+
+[dgx_personal.tools]
+rust      = "mise-pinned stable channel (mise.toml [tools]); rustup shim-free"
+cache     = "CARGO_TARGET_DIR=$HOME/.cache/b00t-cargo-target — per-shell env ONLY, never committed .cargo/config.toml (breaks CI user, #964)"
+hooks     = "hk as canonical git-hook runner; pre-commit: datum validate (changed datums) + .gitmodules check; pre-push: package-selected cargo test (changed ∪ reverse-dependants)"
+services  = "pitchfork via mise daemons: vllm-sm0l :8001, helixdb :6969, raglight — supervised, auto-restart, so enhanced assimilation runs at full power"
+secrets   = "disclosure gate NOW (bouncer+sm0l on --global writes); fnox-backed `b00t secret` when it lands (future per directive)"
+builds    = "mr-boxington-style caching: shared target dir + hook-computed package selection; worktrees on real disk (~/ scratch or .worktrees/), NEVER /tmp"
+search    = "DWIW waterfall learn (PR #1348 once deployed); ur1 canonical spelling for all resource references"
+classify  = "system0ne jev ch0ice for s0ul-scope placement (task #61) once TYPESAFE_API_* are real; asymmetric caution: global writes need high confidence else ask"
+
+[dgx_personal.defaults]
+B00T_MCP_CONTEXT = "1 for agent surfaces (MCP follow-up hints)"
+B00T_DATUM_WARN  = "0 only when unknown-type-token noise is diagnosed, never to silence real warnings"
+learn_flags      = "--concise for workers, full for onboarding; --force to re-load proven skills"
+assimilate_flags = "--source-url ALWAYS (validity anchor); --enhanced --depth 1 default, depth 2 for canonical docs; --b00tyverse only for fork-destined tools"
+task_discipline  = "sequential task adds (concurrent adds race — lost 2/4 this session, display ID collision); evidence line closes every task"
+datum_lint       = "ALL datum lints must pass: validate new datums immediately after assimilate; #59 writer fix pending until then, patch by hand via `b00t patch apply`"
+
+[dgx_personal.convergence]
+steps = [
+  "1. mise install (tools from mise.toml pins)",
+  "2. b00t mise --register --dry-run → review → b00t mise --register",
+  "3. hk install → pre-commit datum-lint + pre-push scoped tests",
+  "4. mise daemons start (vllm-sm0l, helixdb, raglight via pitchfork)",
+  "5. b00t datum health-report → all green before any assimilation runs",
+  "6. b00t grok assimilate -t <topic> --source-url <ur1> --enhanced --depth 1",
+  "7. b00t datum validate <new-datum> → must pass (patch or fix writer)",
+]
+
+# b00t:map v1
+# summary: jdx↔b00t harmony c0ncepts (assim1late/datum/p0lyseme/ur1-0ne1/usage-kdl/m1se-br1dge/hk/b0xingt0n/fn0x/p1tchf0rk/system0ne/s0ul-sc0pe/waterfall-dwiw/lac0nic/b00tyverse/git-bl0b/err0r-l0g) + dgx-pers0nal pr0file defaults
+# tags: jdx, mise, usage, kdl, dgx, ontology, reference, harmonies, systemone, soul, assimilate, datum
+# tier: frontier
+# cmds: b00t datum validate dgx-pers0nal-jdx-b00t-harmonies.reference.toml, b00t learn dgx-pers0nal-jdx-b00t-harm0nies, b00t mise --register --dry-run
+# complexity: 8
