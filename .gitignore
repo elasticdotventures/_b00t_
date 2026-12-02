@@ -380,3 +380,33 @@ ralph-loop.nohup
 dl*.log
 curl-dl.log
 .b00t/gpu-heater-backlog.txt
+
+# --- 2026-12 hygiene: editor locks, secret-shaped files, nested clones ---
+# Emacs lock symlinks (e.g. .#setup.sh -> user@host.pid)
+.#*
+# Private key / credential material (never commit; keep under ~/.b00t/secrets/)
+*.pem
+*.p12
+*.pfx
+*.jks
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+id_ecdsa
+id_ecdsa.*
+kubeconfig
+kubeconfig.*
+*.kubeconfig
+credentials.json
+# Local databases / dumps
+*.sqlite
+*.sqlite3
+# Standalone git clones living under this tree (own .git + remote); register as
+# submodules via .gitmodules instead of adding them to this repo's index.
+/vendor/codebase-memory-mcp-b00t-ir0n-ledg3rr/
+/vendor/bailian-cli-b00t/
+/plantuml-server/
+# Scratch notes in vendor/ (session resume lines)
+/vendor/blah
+/vendor/claude
