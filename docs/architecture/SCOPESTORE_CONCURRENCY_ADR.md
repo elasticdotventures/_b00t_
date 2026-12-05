@@ -117,6 +117,17 @@ it is not a drop-in constant-cost addition to either backend:
   per write) — that tradeoff needs its own decision when #897 is actually
   scoped, not assumed here.
 
+**Update (PR #1071, closes #897):** the decision above was taken — the
+Lua-script route. `TransactionalScopeStore` (`scope_store.rs`) gives atomic
+same-scope multi-key batches with per-key CAS on a monotonic `gen`:
+`RedbScopeStore` runs the batch inside one `begin_write`; `RedisScopeStore`
+runs it as a single server-side `EVAL` (`RedisComms::eval_script`) that
+bundles the CAS check and the write, so there is no second round-trip and no
+window between them. A CAS mismatch returns `ScopeError::WriteRejected` on
+both backends — proven by `tests/transactional_scope_store_parity.rs`. The
+guarantees in this ADR still describe plain `set_raw`; callers who need the
+interchangeable consistency model use the transactional seam.
+
 ## What breaks at cutover (redb → redis migration)
 
 If a scope currently backed by `RedbScopeStore` is later migrated to

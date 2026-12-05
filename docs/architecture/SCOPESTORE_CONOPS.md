@@ -18,8 +18,8 @@ ScopeStore gives that problem exactly one abstraction: a **repo → node →
 global** scope chain, one flat get/set contract per scope
 (`ScopeStore::get_raw`/`set_raw`), and one JSONPath query layer
 (`Queryable::query`) that sits above whichever chain of scopes a caller
-assembles. The storage backend (`RedbScopeStore` today, `RedisScopeStore`
-tomorrow) is invisible above that seam — callers write against the trait, not
+assembles. The storage backend (`RedbScopeStore` embedded-local,
+`RedisScopeStore` shared) is invisible above that seam — callers write against the trait, not
 against redb or redis directly.
 
 ## The mental model
@@ -57,7 +57,7 @@ write blindly and hope.
 |---|---|---|---|
 | `Repo(id)` | opaque key, e.g. `sha256(remote_url)`; one per repo *and* one per submodule boundary (never flattened into a parent) | repo-specific overrides: feature flags for this project, per-repo skill config | `RedbScopeStore` @ `.b00t/store.redb` |
 | `Node(hostname)` | hostname | machine-local defaults shared by every repo/agent on this box | `RedbScopeStore` @ `$XDG_CONFIG_HOME/b00t` |
-| `Global` | singleton, no identity needed | fleet-wide defaults meant to apply everywhere unless overridden | `RedbScopeStore` today; redis (`RedisScopeStore`) is the intended v2 for a genuinely shared/distributed global scope |
+| `Global` | singleton, no identity needed | fleet-wide defaults meant to apply everywhere unless overridden; `b00t-cli`'s `agent_kv`/`session_kv` ride this scope | `RedbScopeStore` when local-only; `RedisScopeStore` (one self-hosted Valkey/Redis) for a genuinely shared/distributed global scope — both implement `TransactionalScopeStore` (PR #1071), so the choice is deployment, not API |
 
 Skills, souls, and feature-flag datums are the common case that legitimately
 lives at all three levels with fallback (a skill's default at global, a
@@ -151,6 +151,47 @@ submodule graph terminates instead of looping forever, and a graph deeper
 than your cap is truncated (not rejected) — the boundary node is still
 recorded, its own children just aren't expanded further.
 
+### 6. Atomic multi-key writes with CAS and expiry (`TransactionalScopeStore`)
+
+`TransactionalScopeStore` (`scope_store.rs`, PR #1071) is an additive
+supertrait that both `RedbScopeStore` and `RedisScopeStore` implement. One
+`transaction(Vec<ScopeOp>)` call is a same-scope, multi-key batch: every op
+applies or none does. Each stored value is wrapped in a
+`ScopeEnvelope { v, gen, expires_at }` — `gen` is a monotonic per-key
+generation, `expires_at` an optional lazily-checked unix-seconds expiry.
+
+```rust
+use b00t_c0re_gov::scope_store::{ScopeOp, ScopeOpResult, TransactionalScopeStore};
+
+// 1. read, remembering the generation we observed
+let seen = store.transaction(vec![ScopeOp::Get { key: "grant.alice".into() }])?;
+let ScopeOpResult::Value { generation, .. } = &seen[0] else { unreachable!() };
+
+// 2. write only if nobody wrote in between; expire in 30 minutes
+store.transaction(vec![ScopeOp::Put {
+    key: "grant.alice".into(),
+    value: json!({ "tier": "operator" }),
+    expect_gen: Some(*generation),                        // CAS guard
+    expires_at: Some(Utc::now() + Duration::minutes(30)), // TTL
+}])?;
+```
+
+A CAS mismatch anywhere in the batch aborts the *whole* batch with
+`ScopeError::WriteRejected`, identically on both backends
+(`tests/transactional_scope_store_parity.rs`); `expect_gen: None` is an
+unconditional write. This is the entire TTL and read-consistency story —
+there is deliberately no `set_raw_with_ttl` or `generation()` on the base
+trait (#901 and #897 were closed in favour of this). `capability-forge/src/grant.rs`
+is the reference consumer.
+
+⚠️ **Envelope sharp edge:** a value written through `transaction()` is stored
+*envelope-wrapped*. Reading that same key back through plain
+`ScopeStore::get_raw` returns the `{"v": ..., "gen": ..., "expires_at": ...}`
+envelope, not the bare value, and does not check expiry — deserialize it as
+`ScopeEnvelope`, test `is_expired(Utc::now())`, then use `.v` (see
+`get_revoked_set` in `grant.rs`). Prefer reading transactional keys with
+`ScopeOp::Get`, which unwraps for you.
+
 ## What ScopeStore deliberately does not do
 
 - **It is not a secrets store.** `scope_credential_guard.rs` rejects
@@ -165,26 +206,30 @@ recorded, its own children just aren't expanded further.
   a time (whichever scope's copy resolves).
 - **It does not guess a write target.** No API exists that infers "the
   closest scope" for a write. Every `set_raw` call names its scope.
-- **It does not (yet) give any cross-process concurrency guarantee stronger
-  than what the backend itself provides.** See
-  `SCOPESTORE_CONCURRENCY_ADR.md` for exactly what `RedbScopeStore` (OS file
-  lock, fails fast on a second writer) and `RedisScopeStore` (no lock,
-  last-write-wins, no ordering signal) each actually guarantee today, and
-  why porting concurrency assumptions from one backend to the other is
-  unsafe. A generation-token mechanism for cross-query read consistency is
-  tracked as its own follow-up (#897) and is explicitly not built yet.
+- **Its base seam gives no cross-process concurrency guarantee stronger
+  than what the backend itself provides.** Plain `set_raw` is
+  fail-fast-on-second-writer on `RedbScopeStore` (OS file lock) and
+  last-write-wins with no ordering signal on `RedisScopeStore` — see
+  `SCOPESTORE_CONCURRENCY_ADR.md` for exactly what each guarantees and why
+  porting concurrency assumptions from one backend to the other is unsafe.
+  When you need atomicity, CAS, or expiry, step up to
+  `TransactionalScopeStore` (pattern 6) instead of reasoning about the
+  backend.
 
-## Where the ergonomics are still evolving
+## Layers above the base seam
 
-`ScopeStore`/`ScopeChainView`'s current shape is deliberately narrow: flat
-`get_raw`/`set_raw` plus the `Queryable` bridge. A path-addressed `Writable`
-trait (`set_path`, writing into a nested location inside a stored document
-rather than only replacing the whole value at a key) has been proposed
-separately (issue #895) as an ergonomic layer on top of this same seam —
-check `b00t-c0re-gov/src/scope_chain_view.rs`'s current state before
-assuming it exists; as of this writing it is tracked but not necessarily
-merged. This CONOPS describes the `get_raw`/`set_raw`/`query` contract that
-is definitely in the tree today.
+`ScopeStore`'s shape is deliberately narrow — flat `get_raw`/`set_raw` plus
+the `Queryable` bridge — and the richer behaviours are additive traits on the
+same seam, so a caller opts into exactly the power it needs:
+
+- `Writable::set_path` (`scope_chain_view.rs`, #895 / PR #1058) —
+  path-addressed writes into a nested location of a stored document at an
+  explicit target scope, passing through the same credential guard and audit
+  log as `set_raw`.
+- `TransactionalScopeStore::transaction` (`scope_store.rs`, PR #1071) —
+  atomic same-scope batches with per-key CAS and expiry (pattern 6).
+
+Neither widens `ScopeStore` itself, which stays object-safe (#894).
 
 ## Quick reference: which method for which job
 
@@ -196,4 +241,6 @@ is definitely in the tree today.
 | Reach into a nested field of a stored JSON document | `Queryable::query(key, jsonpath)` |
 | Get an audit trail of exactly which scopes were checked | `get_raw_with_audit` + `AuditLogger::read_all` |
 | Build a chain from a repo's actual submodule tree | `discovery::walk_lazy_chain` starting from the innermost scope |
+| Write into a nested path of a stored document | `Writable::set_path` |
+| Write several keys atomically, CAS-guarded, or with an expiry | `TransactionalScopeStore::transaction(vec![ScopeOp::Put { expect_gen, expires_at, .. }])` |
 | Store a secret/token | Don't — see "What ScopeStore deliberately does not do" |
