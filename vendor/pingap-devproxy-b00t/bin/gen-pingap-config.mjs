@@ -37,7 +37,7 @@ const servicesModule = resolve(
 );
 
 const sourceLabel = relative(projectRoot, servicesModule) || servicesModule;
-const { services, certificates } = await import(pathToFileURL(servicesModule).href);
+const { services, certificates, pluginDefs = {} } = await import(pathToFileURL(servicesModule).href);
 
 function requireArray(name, value) {
   if (!Array.isArray(value)) {
@@ -53,6 +53,21 @@ function requireObject(name, value) {
 
 requireArray("services", services);
 requireObject("certificates", certificates);
+requireObject("pluginDefs", pluginDefs);
+
+const BUILTIN_PLUGINS = ["forceHttps"];
+for (const name of Object.keys(pluginDefs)) {
+  if (BUILTIN_PLUGINS.includes(name) || !/^[A-Za-z0-9_-]+$/.test(name)) {
+    throw new Error(`pluginDefs name "${name}" is reserved or not [A-Za-z0-9_-]+ (it becomes a TOML table key)`);
+  }
+}
+for (const s of services) {
+  for (const p of s.plugins ?? []) {
+    if (!BUILTIN_PLUGINS.includes(p) && !(p in pluginDefs)) {
+      throw new Error(`service ${s.name} uses unknown plugin "${p}" (not in pluginDefs of ${servicesModule})`);
+    }
+  }
+}
 
 const serverName = process.env.PINGAP_SERVER_NAME ?? "devProxy";
 const redirectLocation = process.env.PINGAP_REDIRECT_LOCATION ?? `${serverName}Redirect`;
@@ -67,10 +82,11 @@ function genLocations() {
     for (const field of ["name", "host", "upstreamName"]) {
       if (!s[field]) throw new Error(`service is missing ${field}: ${JSON.stringify(s)}`);
     }
+    const plugins = s.plugins?.length ? `plugins = ${JSON.stringify(s.plugins)}\n` : "";
     return `[locations.${s.name}]
 host = "${s.host}"
 upstream = "${s.upstreamName}"
-`;
+${plugins}`;
   });
   blocks.push(`[locations.${redirectLocation}]
 # Catch-all for the plain-HTTP server; redirects everything to HTTPS.
@@ -112,7 +128,11 @@ function genPlugins() {
 category = "redirect"
 http_to_https = true
 status = 301
-`;
+${Object.entries(pluginDefs)
+  .map(([name, def]) =>
+    [`\n[plugins.${name}]`, ...Object.entries(def).map(([k, v]) => `${k} = ${JSON.stringify(v)}`)].join("\n")
+  )
+  .join("\n")}${Object.keys(pluginDefs).length ? "\n" : ""}`;
 }
 
 function genServers() {
