@@ -21,7 +21,9 @@ Network=host
 #    ("failed to open file /config/config.yaml: Permission denied", exits in
 #    ~150 ms). Mapping the host uid onto 65532 makes the process literally us.
 UserNS=keep-id:uid=65532,gid=65532
-Memory=512m
+# `Memory=` is a newer Quadlet key the generator on rocky's podman rejects
+# ("unsupported key 'Memory'"); the raw flag works on every version.
+PodmanArgs=--memory=512m
 
 [Service]
 # Bind failure on a still-occupied :5172 is the expected first-install state
