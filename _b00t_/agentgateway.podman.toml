@@ -1,0 +1,34 @@
+[b00t]
+name = "agentgateway"
+type = "podman"
+depends_on = ["podman.cli"]
+hint = "agentgateway v1.8.1 — consolidated OpenAI-compatible LLM router on fleet :5172 (ollama/<m> → local ollama, shinydgx/<m> and catch-all → DGX llama-swap over tailnet). Rootless podman Quadlet, host network; config is operator state in promptexecution/infrastructure containers/agentgateway/."
+desires = "v1.8.1"
+oci_uri = "cr.agentgateway.dev/agentgateway:v1.8.1"
+# Quadlet unit (symlinked into ~/.config/containers/systemd/). Plain container,
+# not a pod, so `podman pod exists` based status may read "unknown" (see valkey).
+resource_path = "_b00t_/podman/quadlet/agentgateway.container"
+
+[b00t.env]
+# Any OpenAI-compatible client on the host: model name picks the upstream.
+OPENAI_BASE_URL = "http://127.0.0.1:5172/v1"
+AGENTGATEWAY_PORT = "5172"
+
+[b00t.setup]
+# 1. Config checkout (config.yaml, validate.sh, justfile, data/):
+#      git clone git@github.com:promptexecution/infrastructure ~/promptexecution/infrastructure
+# 2. Install the unit (user scope, never sudo):
+#      ln -sf <b00t-repo>/_b00t_/podman/quadlet/agentgateway.container ~/.config/containers/systemd/
+#      systemctl --user daemon-reload && systemctl --user enable --now agentgateway.service
+#    or from the config dir: `just install` (does exactly the above via B00T_REPO).
+# 3. Validate without touching :5172: `just validate` runs config.yaml on scratch :4172.
+# ⚠️ :5172 must be free. On rocky the root-owned rocky-llama-swap-tunnel.service
+#    holds it until the operator retires it; the unit restart-loops harmlessly until then.
+# ⚠️ Never re-`tailscale serve` 5172 — it is already served on the tailnet.
+
+# b00t:map v1
+# summary: agentgateway v1.8.1 LLM router via podman Quadlet — host :5172, ollama/* local, shinydgx/* + catch-all → DGX llama-swap; config in infra repo
+# tags: agentgateway, llm, router, openai-compat, podman, quadlet, tailscale, ollama, llama-swap
+# tier: sm0l
+# cmds: systemctl --user status agentgateway.service, curl -s 127.0.0.1:5172/v1/models
+# complexity: 2
