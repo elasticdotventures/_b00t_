@@ -1,13 +1,12 @@
 [b00t]
 name = "docling"
 type = "cli"
-version = "0.1.0"
+version = "docling --version"
 hint = "Docling — IBM document conversion: PDF/DOCX/PPTX/HTML → markdown/JSON. Parses arXiv papers for b00t grok assimilation."
 depends_on = ["python.cli", "uv.cli"]
 install = "uv tool install docling"
 update = "uv tool upgrade docling"
-version_cmd = "docling --version"
-version_regex = '(?P<version>\\d+\\.\\d+\\.\\d+)'
+version_regex = '(\d+\.\d+\.\d+)'
 
 [b00t.learn]
 topic = "docling"

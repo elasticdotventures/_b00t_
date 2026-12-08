@@ -56,6 +56,7 @@ impl PodmanDatum {
             "podman", "inspect", &self.datum.name,
             "--format", "{{(index .Containers 0).Image}}"
         )
+        .stderr_null()
         .read()
         .ok()?;
         output.trim().rsplit(':').next().map(|s| s.to_string())
