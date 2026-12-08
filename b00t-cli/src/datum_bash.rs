@@ -43,8 +43,9 @@ impl BashDatum {
         if let Some(script_path) = &self.datum.script {
             if let Some(version_cmd) = &self.datum.version {
                 let expanded_path = shellexpand::tilde(script_path);
-                let result =
-                    cmd!("bash", "-c", &format!("{} {}", expanded_path, version_cmd)).read();
+                let result = cmd!("bash", "-c", &format!("{} {}", expanded_path, version_cmd))
+                    .stderr_null()
+                    .read();
 
                 match result {
                     Ok(output) => {
