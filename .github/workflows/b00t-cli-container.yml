@@ -28,11 +28,16 @@ jobs:
         with:
           ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref }}
 
-      - name: Initialize required submodules
-        run: git submodule update --init --depth 1 vendor/runpod-sdk vendor/embed-anything-b00t
-
-      - name: Clone vendor/ledgrrr (shared worktree checkout, not a submodule)
-        run: git clone --depth 1 --branch main https://github.com/PromptExecution/ledgrrr.git vendor/ledgrrr
+      # 🤓 No host Rust toolchain here (the build runs inside Docker), so this
+      #    mirrors only the submodule-init half of
+      #    .github/actions/setup-rust-workspace. ledgrrr is a NESTED submodule
+      #    of vendor/b00tyverse; Cargo.toml + Dockerfile.b00t-cli both read
+      #    vendor/b00tyverse/ledgrrr/crates/b00t-reflect-types.
+      - name: Initialize required submodules (incl. nested ledgrrr)
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 vendor/runpod-sdk vendor/embed-anything-b00t vendor/b00tyverse
+          git -C vendor/b00tyverse submodule update --init --depth 1 ledgrrr
 
       - name: Set up Just command runner
         uses: extractions/setup-just@v1
