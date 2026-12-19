@@ -40,7 +40,9 @@ jobs:
       - name: Init required vendor submodules (incl. nested ledgrrr)
         run: |
           set -euo pipefail
-          git submodule update --init --depth 1 vendor/runpod-sdk vendor/embed-anything-b00t vendor/b00tyverse
+          # 🤓 2026-12-19 salvage fix: vendor/runpod-sdk excised (ARC-013 —
+          # unregistered path fails init under set -e).
+          git submodule update --init --depth 1 vendor/embed-anything-b00t vendor/b00tyverse
           git -C vendor/b00tyverse submodule update --init --depth 1 ledgrrr
 
       - name: Install native build dependencies
