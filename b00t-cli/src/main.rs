@@ -1189,28 +1189,34 @@ fn show_status(
     only_installed: bool,
     only_available: bool,
 ) -> Result<()> {
+    use std::fmt::Write as _;
+    // Buffered so that a closed pipe (`b00t status | head`) is not a panic.
+    let mut out = String::new();
+
     // Project context header
     let expanded =
         b00t_cli::get_expanded_path(path).unwrap_or_else(|_| std::path::PathBuf::from(path));
     if let Some(project) = find_project_context() {
-        println!(
+        writeln!(
+            out,
             "📂 project: {}  |  stack: {}  |  path: {}",
             project.name,
             project.stack,
             expanded.display()
-        );
+        )?;
         let overrides = b00t_cli::load_project_overrides();
         if !overrides.is_empty() {
-            println!(
+            writeln!(
+                out,
                 "📌 overrides: {}",
                 overrides
                     .iter()
                     .map(|(k, v)| format!("{}={}", k, v))
                     .collect::<Vec<_>>()
                     .join(", ")
-            );
+            )?;
         }
-        println!();
+        writeln!(out)?;
     }
 
     let mut all_tools = Vec::new();
@@ -1284,7 +1290,7 @@ fn show_status(
     let mut sorted_subsystems: Vec<_> = subsystems.into_iter().collect();
     sorted_subsystems.sort_by(|a, b| a.0.cmp(&b.0));
 
-    println!("# 🥾 b00t Tool Status Dashboard\n");
+    writeln!(out, "# 🥾 b00t Tool Status Dashboard\n")?;
 
     for (subsystem_name, mut tools) in sorted_subsystems {
         tools.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1297,18 +1303,18 @@ fn show_status(
             "AI" => "AI Providers",
             other => other,
         };
-        println!("## {}", display_name);
-        println!();
+        writeln!(out, "## {}", display_name)?;
+        writeln!(out)?;
 
         if tools.is_empty() {
-            println!("No tools found for {}", subsystem_name);
-            println!();
+            writeln!(out, "No tools found for {}", subsystem_name)?;
+            writeln!(out)?;
             continue;
         }
 
         // Table header
-        println!("| Status | Tool | Version | Hint |");
-        println!("| ------ | ---- | ------- | ---- |");
+        writeln!(out, "| Status | Tool | Version | Hint |")?;
+        writeln!(out, "| ------ | ---- | ------- | ---- |")?;
 
         for tool in tools {
             let version_info = match (&tool.current_version, &tool.desired_version) {
@@ -1330,18 +1336,23 @@ fn show_status(
                 }
             };
 
-            println!(
+            writeln!(
+                out,
                 "| {} | {} | {} | {} |",
                 tool.status_icon(),
                 tool.name,
                 version_info,
                 tool.hint
-            );
+            )?;
         }
-        println!();
+        writeln!(out)?;
     }
 
-    Ok(())
+    use std::io::Write as _;
+    match std::io::stdout().write_all(out.as_bytes()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 
 fn get_other_tools_status(path: &str) -> Result<Vec<ToolStatus>> {

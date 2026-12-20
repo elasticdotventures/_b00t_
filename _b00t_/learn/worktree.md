@@ -1,16 +1,26 @@
 ---
 Fresh git worktrees do NOT have submodules initialized. 3 crates require submodule
-path-dependencies to resolve for cargo check/test: vendor/ledgrrr (b00t-reflect-types),
+path-dependencies to resolve for cargo check/test: `b00t-reflect-types` (inside ledgrrr),
 vendor/runpod-sdk, and vendor/embed-anything-b00t. Any fresh worktree hits 'failed to
 load manifest ... No such file or directory' on first cargo invocation.
 
 Fix: immediately after `git worktree add <path> <branch>`, run:
 ```
-git submodule update --init vendor/ledgrrr vendor/runpod-sdk vendor/embed-anything-b00t
+git submodule update --init vendor/b00tyverse vendor/runpod-sdk vendor/embed-anything-b00t
+git -C vendor/b00tyverse submodule update --init ledgrrr
 ```
 before any cargo command. Do NOT `--recursive` — that pulls the full nested submodule
 history of every vendored fork (~16GB observed in one session), nearly all of it unused
 by this workspace.
+
+⚠️ (updated 2026-12-05) `vendor/ledgrrr` is NO LONGER a submodule of this repo — ledgrrr
+moved under the `vendor/b00tyverse` submodule, and `Cargo.toml` now points at
+`vendor/b00tyverse/ledgrrr/crates/b00t-reflect-types`. `git submodule update --init
+vendor/ledgrrr` fails with `pathspec 'vendor/ledgrrr' did not match`; a leftover
+`vendor/ledgrrr/` directory from an older checkout is an ignored stray, not the dependency.
+Init the parent (`vendor/b00tyverse`) and then exactly the one nested submodule (`ledgrrr`)
+as above — still never `--recursive`. Verify with `cargo metadata --no-deps -q >/dev/null`
+before launching a real build.
 
 After checking out embed-anything-b00t, verify it's at rev ee16a22 (v0.7.2, candle-core
 0.11.0), not an older rev — the root repo's own recorded submodule pointer has drifted to

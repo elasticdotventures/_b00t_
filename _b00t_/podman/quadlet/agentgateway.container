@@ -1,0 +1,36 @@
+[Unit]
+Description=agentgateway — consolidated OpenAI-compatible LLM router (fleet :5172)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+ContainerName=agentgateway
+Image=cr.agentgateway.dev/agentgateway:v1.8.1
+# Config is operator state and lives in the infrastructure repo, not in b00t:
+#   promptexecution/infrastructure  containers/agentgateway/{config.yaml,data/}
+# agentgateway watches config.yaml and hot-reloads; the SQLite request log
+# (config.database.url) lands in data/ so it survives container replacement.
+Volume=%h/promptexecution/infrastructure/containers/agentgateway:/config:Z
+Exec=-f /config/config.yaml
+# Host networking on purpose: the gateway IS the host's :5172 (tailscale serve
+# already fronts 127.0.0.1:5172 as https://<host>.ts.net:5172), and the local
+# ollama upstream is 127.0.0.1:11434 on the same host. No PublishPort needed.
+Network=host
+# 🤓 The image runs as USER 65532 (nonroot). Plain keep-id maps the host user to
+#    container uid 1000, leaving 65532 a subuid stranger that cannot read /config
+#    ("failed to open file /config/config.yaml: Permission denied", exits in
+#    ~150 ms). Mapping the host uid onto 65532 makes the process literally us.
+UserNS=keep-id:uid=65532,gid=65532
+# `Memory=` is a newer Quadlet key the generator on rocky's podman rejects
+# ("unsupported key 'Memory'"); the raw flag works on every version.
+PodmanArgs=--memory=512m
+
+[Service]
+# Bind failure on a still-occupied :5172 is the expected first-install state
+# (rocky: retire the root-owned llama-swap tunnel first); keep retrying slowly.
+Restart=on-failure
+RestartSec=15
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target
