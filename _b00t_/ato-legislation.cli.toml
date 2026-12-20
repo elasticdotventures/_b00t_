@@ -1,6 +1,11 @@
 # ato-legislation — b00t datum for Australian Tax Legislation ingestion pipeline
 # Registers legislation.gov.au acts as b00t datums for the tax-lawyer capability.
 
+[b00t]
+name = "ato-legislation"
+type = "cli"
+hint = "Australian tax legislation ingestion pipeline (legislation.gov.au)"
+
 [b00t.schema]
 version   = "1"
 type      = "cli"
