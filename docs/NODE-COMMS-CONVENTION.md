@@ -178,6 +178,47 @@ D. **Bug found during survey**: `b00t-mcp/src/schema_constraint.rs` still emits 
    `guided_json`, removed in vLLM v0.12 → migrate to `structured_outputs` / `response_format`.
 E. macOS RSS watchdog (§5.4); hive guard for lease-less heavy commands.
 
+## 8. Next step: shared multimodal memory (recommendation, not built)
+
+Question: should agents share a queryable, semantically indexed memory (DeepWiki-like) holding
+text, SVG, images and Blender/KiCad/ComfyUI artifacts, instead of a chat channel?
+
+**Answer: add it alongside chat; it does not replace chat.** Chat lines are events (presence, lease
+GRANT/DENY, "build done"): they need ordering, low latency and an audit trail. Memory holds
+artifacts and knowledge: it needs dedup, versions and similarity search. Join them by reference:
+a chat line's `meta.ref` carries the artifact's content hash (`sha256:…`), and a NOTICE on `#mem`
+announces each ingest.
+
+Reuse what exists first:
+
+| Need | Reuse | Notes |
+|---|---|---|
+| ingest + chunk + retrieve | `b00t-grok` / `b00t-grok-py` (Qdrant, RAG-Anything, crawl4ai) | already multimodal-aware; MCP surface exists |
+| embeddings, local, no API key | `b00t-embed` / `b00t-embed-serve` (embed_anything, Qwen3-Embedding) | add a vision embedder for rendered images |
+| repo → wiki pages | DeepWiki-Open (AsyncFuncAI/deepwiki-open, Ollama-capable) | output is markdown, which becomes ingest input |
+| vector store, hive-wide | Qdrant (b00t-grok's choice) | ⚠️ disabled on some nodes per SOUL.tomllm |
+| vector store, node-local / embedded | LanceDB (Rust `lancedb`, Lance format: versioned, vectors and blobs in one table, no daemon) | only if a Qdrant daemon is unwanted on maccass; adds a second backend, so needs an operator decision |
+
+Per-modality indexing rule (each artifact stored once, by content hash, with ≥ 2 views):
+
+| Artifact | Text view (embedded) | Vision view (embedded) |
+|---|---|---|
+| SVG | the SVG source (Qwen-class models read it natively) | rasterized PNG |
+| image / photo | caption from a VLM | image embedding |
+| ComfyUI | workflow JSON | output images |
+| KiCad | `.kicad_sch` / netlist s-expressions, BOM | plotted SVG |
+| Blender | scene graph JSON exported with `bpy` | rendered thumbnails |
+| chat | `irc/**/*.jsonl` rolled up per day or per task | n/a |
+
+Do not embed raw binaries (`.blend`, `.kicad_pcb` zips). Index sidecars and keep the blob by hash.
+
+Sync: the store is the source of truth. Nodes ingest locally and push by content hash, so
+duplicate uploads are free. A node with no network still answers queries from its local shard.
+
+Open decisions for the operator: (1) Qdrant everywhere, or LanceDB on nodes plus Qdrant hive-wide;
+(2) which vision embedder (CLIP/SigLIP-class vs Qwen-VL hidden states); (3) whether DeepWiki-Open
+runs per repo on a schedule or on push.
+
 <!-- b00t:map v1
 summary: node-local agent chat (IRC semantics over NATS + JSONL), log layout, CPU/mem lease protocol
 tags: nats, irc, ipc, logging, cgroup, taskpolicy, leases, shared-node
