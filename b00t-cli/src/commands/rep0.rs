@@ -61,7 +61,7 @@ pub fn find_b00t_ancestors(start: &Path) -> Vec<PathBuf> {
     let mut current: Option<PathBuf> = Some(start.to_path_buf());
     while let Some(dir) = current {
         let candidate = dir.join("_b00t_");
-        // A clone named _b00t_ (often ~/_b00t_) contains its own store.
+        // 🤓 Layout assumption: a clone named _b00t_ keeps AGENT.md in its nested store.
         // Treating the checkout itself as a profile leaks its datums into
         // unrelated sibling projects. A linked worktree has a .git file.
         if candidate.is_dir()

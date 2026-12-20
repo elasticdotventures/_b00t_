@@ -22,6 +22,12 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
+- `whoami --full` reads role supplements beside the selected datum store.
+  Projects with a separate working-directory `AGENTS/` should place role
+  supplements in the selected store's sibling `AGENTS/` directory.
+  Capability checks and blessing manifests reject a broken preferred role
+  file even when a lower-priority version is valid. See #1379.
+
 - *(gates)* Fix obvious issues - status in JSON, shadowing, .tomllm scan, corrupted jsonl
 - *(observability)* Tail follow, unused cutoff, remove test artifact
 - Resolve duplicate enum defs, missing args, broken submodule

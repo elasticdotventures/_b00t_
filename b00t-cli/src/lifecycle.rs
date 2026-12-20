@@ -195,6 +195,45 @@ pub fn get_config(
     get_config_in(command, &dirs)
 }
 
+/// Resolve the highest-priority typed file once. Only an absent directory
+/// entry permits fallback. A broken link, unreadable file or parse error
+/// must not reactivate an older profile. Keep source values out of errors.
+pub(crate) fn selected_typed_config(
+    dir: &std::path::Path,
+    name: &str,
+    kind: &DatumType,
+) -> Result<Option<(UnifiedConfig, String)>> {
+    for ext in [".tomllmd", ".tomllm", ".toml"] {
+        let filename = format!("{name}{}{ext}", kind.base_suffix());
+        let file = dir.join(&filename);
+        match std::fs::symlink_metadata(&file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("cannot inspect {filename}")),
+            Ok(_) => {}
+        }
+        anyhow::ensure!(file.is_file(), "{filename} is not a readable file");
+        let content =
+            std::fs::read_to_string(&file).with_context(|| format!("cannot read {filename}"))?;
+        let mut config: UnifiedConfig = toml::from_str(&content)
+            .map_err(|_| anyhow::anyhow!("{filename} is not a valid datum"))?;
+        crate::datum_utils::apply_git_attributes_to_config(&mut config, &file);
+        return Ok(Some((config, filename)));
+    }
+    Ok(None)
+}
+
+/// Validate the selected role before a tolerant catalog scan or legacy lookup.
+pub(crate) fn selected_role_datum(dir: &std::path::Path, role: &str) -> Result<Option<BootDatum>> {
+    let Some((config, file)) = selected_typed_config(dir, role, &DatumType::Role)? else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        matches!(config.b00t.datum_type, None | Some(DatumType::Role)),
+        "{file} does not declare a role"
+    );
+    Ok(Some(config.b00t))
+}
+
 /// A caller that has already selected a profile must not silently gain
 /// capabilities from the working directory's project.
 pub(crate) fn get_config_in(

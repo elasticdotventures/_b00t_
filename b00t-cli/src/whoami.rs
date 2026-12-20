@@ -96,7 +96,7 @@ pub fn whoami(
     }
 
     // Append role summary from .role.tomllmd / .role.tomllm / .role.toml
-    if let Some(role_details) = load_role_datum(role_name, path) {
+    if let Some(role_details) = try_load_role_datum(role_name, path)? {
         print_role_summary(&role_details, path, with_skills);
     } else {
         println!(
@@ -182,17 +182,24 @@ enum CapabilityStatus {
 }
 
 pub fn load_role_datum(role: &str, path: &str) -> Option<RoleDetails> {
-    // 🤓 prefer .role.tomllmd / .role.tomllm / .role.toml over other typed datums with same name
-    let (config, _) = get_config_with_type_preference(role, &DatumType::Role, path).ok()?;
-    let datum = config.b00t;
+    try_load_role_datum(role, path).ok().flatten()
+}
 
-    if let Some(datum_type) = &datum.datum_type {
-        if datum_type != &DatumType::Role {
-            return None;
+fn try_load_role_datum(role: &str, path: &str) -> Result<Option<RoleDetails>> {
+    let store = crate::lifecycle::selected_datum_dir(path)?;
+    // 🤓 prefer .role.tomllmd / .role.tomllm / .role.toml over other typed datums with same name
+    let datum = match crate::lifecycle::selected_role_datum(&store, role)? {
+        Some(datum) => datum,
+        None => {
+            let Ok((config, _)) = crate::lifecycle::get_config_in(role, &[store]) else {
+                return Ok(None);
+            };
+            if !matches!(config.b00t.datum_type, None | Some(DatumType::Role)) {
+                return Ok(None);
+            }
+            config.b00t
         }
-    } else {
-        // Without an explicit type we assume a generic datum is intended for this role
-    }
+    };
 
     let skills = datum.skills.unwrap_or_default();
     let compliance = datum.compliance.unwrap_or_default();
@@ -202,7 +209,7 @@ pub fn load_role_datum(role: &str, path: &str) -> Option<RoleDetails> {
     let entangled_mcp = datum.entangled_mcp.unwrap_or_default();
     let channel_prefix = datum.channel_prefix;
 
-    Some(RoleDetails {
+    Ok(Some(RoleDetails {
         name: datum.name,
         hint: datum.hint,
         skills,
@@ -212,7 +219,7 @@ pub fn load_role_datum(role: &str, path: &str) -> Option<RoleDetails> {
         entangled_cli,
         entangled_mcp,
         channel_prefix,
-    })
+    }))
 }
 
 fn summarize_list(items: &[String], max_items: usize) -> Option<String> {
@@ -236,29 +243,10 @@ fn summarize_list(items: &[String], max_items: usize) -> Option<String> {
 /// load as a role fails closed, so a JSON consumer never mistakes a broken
 /// datum for a role without prerequisites.
 pub fn role_capabilities_json(path: &str, role: &str) -> Result<serde_json::Value> {
-    let store = crate::lifecycle::selected_datum_dir(path)?;
-    let Some(details) = load_role_datum(role, path) else {
-        if let Some(file) = role_datum_file(&store, role) {
-            let reason = fs::read_to_string(&file)
-                .map_err(|e| e.to_string())
-                .and_then(|c| toml::from_str::<UnifiedConfig>(&c).map_err(|e| e.to_string()))
-                .err()
-                .unwrap_or_else(|| "datum type is not role".to_string());
-            anyhow::bail!("role datum {} is unusable: {reason}", file.display());
-        }
+    let Some(details) = try_load_role_datum(role, path)? else {
         return Ok(serde_json::json!([]));
     };
     Ok(serde_json::to_value(collect_capability_checks(&details, path))?)
-}
-
-/// First `<role>.role.{tomllmd,tomllm,toml}` present in `store`, matching
-/// the precedence of `get_config_typed`.
-fn role_datum_file(store: &std::path::Path, role: &str) -> Option<std::path::PathBuf> {
-    let base = DatumType::Role.base_suffix();
-    [".tomllmd", ".tomllm", ".toml"]
-        .iter()
-        .map(|ext| store.join(format!("{role}{base}{ext}")))
-        .find(|p| p.is_file())
 }
 
 fn collect_capability_checks(role: &RoleDetails, path: &str) -> Vec<CapabilityCheck> {
@@ -323,32 +311,12 @@ fn get_config_with_type_preference(
     path: &str,
 ) -> Result<(UnifiedConfig, String), Box<dyn std::error::Error>> {
     let expanded_path = crate::lifecycle::selected_datum_dir(path)?;
-    let base = expected_type.base_suffix();
-    if let Some(result) = get_config_typed(name, base, &expanded_path) {
+    if let Some(result) =
+        crate::lifecycle::selected_typed_config(&expanded_path, name, expected_type)?
+    {
         return Ok(result);
     }
     crate::lifecycle::get_config_in(name, &[expanded_path])
-}
-
-/// Try typed extensions for `name` — .tomllmd first, then .tomllm, then .toml.
-/// Returns the first match, or falls back to generic get_config.
-fn get_config_typed<'a>(
-    name: &str,
-    base: &str,
-    expanded_path: &std::path::Path,
-) -> Option<(UnifiedConfig, String)> {
-    for ext in [".tomllmd", ".tomllm", ".toml"] {
-        let filename = format!("{}{}{}", name, base, ext);
-        let config_path = expanded_path.join(&filename);
-        if config_path.exists() {
-            if let Ok(content) = fs::read_to_string(&config_path) {
-                if let Ok(config) = toml::from_str::<UnifiedConfig>(&content) {
-                    return Some((config, filename));
-                }
-            }
-        }
-    }
-    None
 }
 
 fn print_role_summary(role: &RoleDetails, path: &str, with_skills: bool) {

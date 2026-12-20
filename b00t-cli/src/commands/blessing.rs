@@ -215,8 +215,10 @@ impl RoleManifest {
 /// `unlocks`. Extracted from `emit_manifest` so `b00t r0le build` (SP2-03) and
 /// the b00t-mcp unlock gate (SP3-05) share exactly one discovery path.
 pub fn collect_role_unlocks(b00t_path: &str, role: &str) -> Result<RoleManifest> {
+    let store = crate::lifecycle::selected_datum_dir(b00t_path)?;
+    let selected = crate::lifecycle::selected_role_datum(&store, role)?;
     let datums = get_all_datums(b00t_path)?;
-    let role_datum = find_role_datum(&datums, role);
+    let role_datum = selected.as_ref().or_else(|| find_role_datum(&datums, role));
 
     let direct_deps: Vec<String> = role_datum
         .and_then(|d| d.depends_on.clone())
@@ -334,7 +336,7 @@ mod tests {
         let p = dir.path().to_str().unwrap().to_string();
         fs::write(dir.path().join("rust.skill.toml"), "[b00t]\nname = \"rust\"\ntype = \"skill\"\nhint = \"Rust\"\ndepends_on = [\"cargo.cli\"]\nunlocks = [\"cargo.*\", \"rustfmt\"]\n").unwrap();
         fs::write(dir.path().join("cargo.cli.toml"), "[b00t]\nname = \"cargo\"\ntype = \"cli\"\nhint = \"Rust build\"\nunlocks = [\"cargo build\", \"cargo test\"]\n").unwrap();
-        fs::write(dir.path().join("backend.role.toml"), "[b00t]\nname = \"backend\"\ntype = \"skill\"\nhint = \"Backend role\"\ndepends_on = [\"rust.skill\", \"cargo.cli\"]\n").unwrap();
+        fs::write(dir.path().join("backend.role.toml"), "[b00t]\nname = \"backend\"\ntype = \"role\"\nhint = \"Backend role\"\ndepends_on = [\"rust.skill\", \"cargo.cli\"]\n").unwrap();
         p
     }
 

@@ -23,6 +23,9 @@ struct Fixture {
     agent: String,
     override_agent: String,
     thread: String,
+    malformed: String,
+    canary: String,
+    wrong_type: String,
     required: Vec<String>,
 }
 
@@ -36,6 +39,9 @@ fn fixture() -> Fixture {
         agent: s("agent"),
         override_agent: s("override"),
         thread: s("thread"),
+        malformed: s("malformed"),
+        canary: s("canary"),
+        wrong_type: s("wrong_type"),
         required: serde_json::from_value(v["required"].clone()).unwrap(),
     }
 }
@@ -495,4 +501,88 @@ fn codex_identity_and_override() {
         &[thread[0], ("_B00T_Agent", p.case.override_agent.as_str())],
     );
     assert_eq!(explicit["agent"], p.case.override_agent.as_str());
+}
+
+fn assert_rejects_preferred_role(p: &Profile) {
+    let role = p.case.role.as_str();
+    for args in [
+        vec!["whoami", "--role", role, "--json", "--capabilities"],
+        vec!["whoami", "--role", role],
+        vec!["blessing", "--manifest", "--role", role, "--format=json"],
+    ] {
+        let mut flags = vec!["-p", p.store("custom")];
+        flags.extend(args);
+        let out = p.command(&flags, &p.cwd, &[], &p.bin).output().unwrap();
+        assert!(!out.status.success(), "unexpected fallback for {flags:?}");
+        let diagnostic = String::from_utf8_lossy(&out.stderr);
+        assert!(diagnostic.contains(&format!("{role}.role.")), "{flags:?}");
+        for bytes in [&out.stdout, &out.stderr] {
+            assert!(
+                !String::from_utf8_lossy(bytes).contains(&p.case.canary),
+                "datum contents disclosed for {flags:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn preferred_role_rejects_malformed_input_without_echoing_it() {
+    let p = Profile::new();
+    let store = &p.stores["custom"];
+    let high = store.join(format!("{}.role.tomllm", p.case.role));
+    fs::write(&high, &p.case.malformed).unwrap();
+    assert_rejects_preferred_role(&p);
+}
+
+#[test]
+fn preferred_role_rejects_a_dangling_symlink_instead_of_loading_an_older_role() {
+    let p = Profile::new();
+    let store = &p.stores["custom"];
+    let high = store.join(format!("{}.role.tomllmd", p.case.role));
+    std::os::unix::fs::symlink(store.join("absent"), &high).unwrap();
+    assert_rejects_preferred_role(&p);
+}
+
+#[test]
+fn preferred_role_rejects_unreadable_data() {
+    let p = Profile::new();
+    let store = &p.stores["custom"];
+    fs::create_dir(store.join(format!("{}.role.tomllm", p.case.role))).unwrap();
+    assert_rejects_preferred_role(&p);
+}
+
+#[test]
+fn preferred_role_uses_valid_higher_priority_even_if_lower_is_broken() {
+    let p = Profile::new();
+    let store = &p.stores["custom"];
+    let lower = store.join(format!("{}.role.toml", p.case.role));
+    let higher = lower.with_extension("tomllm");
+    fs::copy(&lower, &higher).unwrap();
+    fs::write(&lower, &p.case.malformed).unwrap();
+    let data = p.json(
+        &[
+            "-p",
+            p.store("custom"),
+            "whoami",
+            "--json",
+            "--capabilities",
+            "--role",
+            &p.case.role,
+        ],
+        None,
+        &[],
+    );
+    assert_eq!(data["capabilities"][0]["reference"], "custom.cli");
+    assert_eq!(
+        p.manifest(&["-p", p.store("custom")], None, &[]),
+        ["custom.cli"]
+    );
+}
+
+#[test]
+fn preferred_role_rejects_wrong_datum_type() {
+    let p = Profile::new();
+    let path = p.stores["custom"].join(format!("{}.role.tomllmd", p.case.role));
+    fs::write(path, &p.case.wrong_type).unwrap();
+    assert_rejects_preferred_role(&p);
 }
