@@ -2220,7 +2220,9 @@ async fn main() {
                     //    than silently unified; both are still overridden by
                     //    project-local auto-detection when not explicit.
                     let path = resolve_datum_dir(
-                        &std::env::var("_B00T_Path").unwrap_or_else(|_| "~/.b00t/_b00t_".to_string()),
+                        &std::env::var("_B00T_Path").unwrap_or_else(|_| {
+                            b00t_cli::commands::blessing::DEFAULT_DATUM_DIR.to_string()
+                        }),
                         path_was_explicit(&raw_args),
                     );
                     let expanded = b00t_cli::get_expanded_path(&path)

@@ -232,12 +232,33 @@ fn summarize_list(items: &[String], max_items: usize) -> Option<String> {
 }
 
 /// Role references are checked against datums, not probed for runtime liveness.
+/// An absent role datum yields `[]`; a role file that exists but does not
+/// load as a role fails closed, so a JSON consumer never mistakes a broken
+/// datum for a role without prerequisites.
 pub fn role_capabilities_json(path: &str, role: &str) -> Result<serde_json::Value> {
-    crate::lifecycle::selected_datum_dir(path)?;
-    let checks = load_role_datum(role, path)
-        .map(|details| collect_capability_checks(&details, path))
-        .unwrap_or_default();
-    Ok(serde_json::to_value(checks)?)
+    let store = crate::lifecycle::selected_datum_dir(path)?;
+    let Some(details) = load_role_datum(role, path) else {
+        if let Some(file) = role_datum_file(&store, role) {
+            let reason = fs::read_to_string(&file)
+                .map_err(|e| e.to_string())
+                .and_then(|c| toml::from_str::<UnifiedConfig>(&c).map_err(|e| e.to_string()))
+                .err()
+                .unwrap_or_else(|| "datum type is not role".to_string());
+            anyhow::bail!("role datum {} is unusable: {reason}", file.display());
+        }
+        return Ok(serde_json::json!([]));
+    };
+    Ok(serde_json::to_value(collect_capability_checks(&details, path))?)
+}
+
+/// First `<role>.role.{tomllmd,tomllm,toml}` present in `store`, matching
+/// the precedence of `get_config_typed`.
+fn role_datum_file(store: &std::path::Path, role: &str) -> Option<std::path::PathBuf> {
+    let base = DatumType::Role.base_suffix();
+    [".tomllmd", ".tomllm", ".toml"]
+        .iter()
+        .map(|ext| store.join(format!("{role}{base}{ext}")))
+        .find(|p| p.is_file())
 }
 
 fn collect_capability_checks(role: &RoleDetails, path: &str) -> Vec<CapabilityCheck> {
@@ -1768,15 +1789,64 @@ mod tests {
             std::env::remove_var("CLAUDECODE");
             std::env::set_var("_B00T_Agent", "test-agent");
         }
-        // Ignoring _B00T_Agent still permits detection of the outer harness.
-        let expected = if b00t_c0re_lib::runtime_env::codex_managed() {
-            "codex"
-        } else {
-            ""
-        };
-        assert_eq!(detect_agent(true), expected);
+        // Clear harness markers so the expectation never follows the runner.
+        let saved: Vec<_> = CODEX_VARS.iter().map(|k| (*k, std::env::var_os(k))).collect();
+        unsafe {
+            for k in CODEX_VARS {
+                std::env::remove_var(k);
+            }
+        }
+        assert_eq!(detect_agent(true), "");
         unsafe {
             std::env::remove_var("_B00T_Agent");
+            for (k, v) in saved {
+                if let Some(v) = v {
+                    std::env::set_var(k, v);
+                }
+            }
+        }
+    }
+
+    const CODEX_VARS: [&str; 2] = ["CODEX_THREAD_ID", "CODEX_MANAGED_BY_BUN"];
+
+    #[test]
+    fn test_detect_agent_codex_when_env_ignored() {
+        // Ignoring _B00T_Agent still permits detection of the outer harness.
+        let _guard = ENV_MUTEX.lock().unwrap();
+        let saved: Vec<_> = CODEX_VARS.iter().map(|k| (*k, std::env::var_os(k))).collect();
+        unsafe {
+            std::env::remove_var("CLAUDECODE");
+            std::env::remove_var("CODEX_MANAGED_BY_BUN");
+            std::env::set_var("CODEX_THREAD_ID", "test-thread");
+            std::env::set_var("_B00T_Agent", "test-agent");
+        }
+        assert_eq!(detect_agent(true), "codex");
+        unsafe {
+            std::env::remove_var("_B00T_Agent");
+            for (k, v) in saved {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_shipped_role_datums_load_as_roles() {
+        // role_capabilities_json fails closed on unusable role files, so every
+        // shipped role must load.
+        let store = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../_b00t_");
+        let path = store.to_str().unwrap();
+        for entry in fs::read_dir(&store).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Some(role) = name.split(".role.").next().filter(|_| name.contains(".role.")) else {
+                continue;
+            };
+            assert!(
+                role_capabilities_json(path, role).is_ok(),
+                "shipped role {name} does not load"
+            );
         }
     }
 
