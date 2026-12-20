@@ -33,16 +33,12 @@ jobs:
           ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.event.inputs.tag || github.ref }}
           submodules: false
 
-      - name: Init required vendor submodules
-        shell: bash
-        run: |
-          set -euo pipefail
-          git submodule update --init --depth 1 vendor/tomllm vendor/irontology-mcp
-          # vendor/ledgrrr is a shared worktree on developer machines, not a submodule.
-          git clone --depth 1 --branch main https://github.com/PromptExecution/ledgrrr.git vendor/ledgrrr
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # 🤓 Shared with ci.yml: inits vendor submodules + the NESTED
+      #    vendor/b00tyverse/ledgrrr (b00t-reflect-types path dep), installs
+      #    the toolchain, wires sccache + rust-cache (which supersedes the
+      #    hand-rolled ~/.cargo/registry + ~/.cargo/git caches this job had).
+      - name: Set up Rust workspace
+        uses: ./.github/actions/setup-rust-workspace
 
       - name: Resolve release metadata
         id: release
@@ -59,22 +55,6 @@ jobs:
           echo "workspace_version=${WORKSPACE_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "release_version=${TAG#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Cache cargo registry
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/registry
-          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-registry-
-
-      - name: Cache cargo index
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/git
-          key: ${{ runner.os }}-cargo-git-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-git-
 
       - name: Verify workspace version matches release tag
         if: steps.release.outputs.tag != ''
