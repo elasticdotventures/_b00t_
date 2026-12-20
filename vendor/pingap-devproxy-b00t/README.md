@@ -43,6 +43,21 @@ export const certificates = {
 };
 ```
 
+## Optional Plugins
+
+`services.mjs` may also export `pluginDefs` and attach plugins per service.
+Each entry becomes a `[plugins.<name>]` block (values emitted as JSON, which is
+valid TOML for strings, arrays, bools and numbers); a service opts in with
+`plugins: [name]`, which becomes `plugins = [...]` on its location. The built-in
+`forceHttps` may also be referenced. An unknown plugin name fails generation.
+
+```js
+export const pluginDefs = {
+  sorry: { category: "error_page", json: true, pages: ["5xx:<h1>Sorry</h1>"] },
+};
+// services: [{ ..., plugins: ["sorry"] }]
+```
+
 ## Local Use
 
 ```bash
