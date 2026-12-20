@@ -1,6 +1,6 @@
 use std::env;
 
-fn codex_managed() -> bool {
+pub fn codex_managed() -> bool {
     env::var_os("CODEX_MANAGED_BY_BUN").is_some() || env::var_os("CODEX_THREAD_ID").is_some()
 }
 

@@ -11,6 +11,7 @@ name = "executive"
 type = "role"
 hint = "Hive captain — manages system state, cognitive tier routing, and agent delegation"
 
+depends_on = ["b00t.cli", "just.cli", "git.cli", "gh.cli"]
 skills = [
     # <|🦨: aspirational — hive-cmdb/cognitive-tier-routing/resource-scheduling/agent-delegation skill datums never authored; _b00t_#850, #163 |>
     "hive-cmdb",

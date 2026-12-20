@@ -63,7 +63,7 @@ fn target_str_to_install_target(s: &str) -> b00t_cli::commands::mcp::McpInstallT
     }
 }
 
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
 use dirs;
 use duct::cmd;
 use serde_json::json;
@@ -2164,12 +2164,33 @@ fn resolve_datum_dir(fallback_path: &str, explicit: bool) -> String {
 #[tokio::main]
 async fn main() {
     let raw_args: Vec<String> = std::env::args().collect();
-    let path_explicit = path_was_explicit(&raw_args);
-    let cli = match Cli::try_parse_from(normalize_slash_args(raw_args.clone())) {
-        Ok(mut cli) => {
-            cli.path = resolve_datum_dir(&cli.path, path_explicit);
-            cli
-        }
+    // Only clap can distinguish a global -pPATH from a nested command's
+    // own -p. Keep raw argument scanning for the parse-failure path only.
+    let parsed = Cli::command()
+        .try_get_matches_from(normalize_slash_args(raw_args.clone()))
+        .and_then(|mut matches| {
+            let explicit =
+                matches.value_source("path") != Some(clap::parser::ValueSource::DefaultValue);
+            let mut cli = Cli::from_arg_matches_mut(&mut matches)?;
+            // Keep blessing's global store. Role checks should use that same
+            // store when installed, even before migrating other CLI defaults.
+            let home_store = b00t_cli::commands::blessing::DEFAULT_DATUM_DIR;
+            let fallback = match &cli.command {
+                Some(Commands::Blessing(_)) if !explicit => home_store,
+                Some(Commands::Whoami { .. })
+                    if !explicit
+                        && std::path::Path::new(shellexpand::tilde(home_store).as_ref())
+                            .is_dir() =>
+                {
+                    home_store
+                }
+                _ => &cli.path,
+            };
+            cli.path = resolve_datum_dir(fallback, explicit);
+            Ok(cli)
+        });
+    let cli = match parsed {
+        Ok(cli) => cli,
         Err(e) => {
             // --help / --version: let clap print and exit 0
             if matches!(
@@ -2189,7 +2210,7 @@ async fn main() {
                     //    project-local auto-detection when not explicit.
                     let path = resolve_datum_dir(
                         &std::env::var("_B00T_Path").unwrap_or_else(|_| "~/.b00t/_b00t_".to_string()),
-                        path_explicit,
+                        path_was_explicit(&raw_args),
                     );
                     let expanded = b00t_cli::get_expanded_path(&path)
                         .map(|p| p.to_string_lossy().to_string())
@@ -2520,7 +2541,9 @@ async fn main() {
             }
         }
         Some(Commands::Blessing(blessing_args)) => {
-            if let Err(e) = b00t_cli::commands::blessing::handle_blessing(blessing_args) {
+            if let Err(e) =
+                b00t_cli::commands::blessing::handle_blessing_at(blessing_args, &cli.path)
+            {
                 eprintln!("Error: {e}");
                 std::process::exit(1);
             }
@@ -2560,7 +2583,7 @@ async fn main() {
                         let health = b00t_cli::commands::doctor_cmd::health_json();
                         // #962: local model server state — running/ready/feasible/unavailable
                         let model_server_status = whoami::model_server_status();
-                        let output = serde_json::json!({
+                        let mut output = serde_json::json!({
                             "agent": ctx.agent,
                             "pid": ctx.pid,
                             "hostname": ctx.hostname,
@@ -2575,6 +2598,16 @@ async fn main() {
                             "health": health,
                             "model_server_status": model_server_status.as_str(),
                         });
+                        if *capabilities {
+                            let effective = b00t_c0re_role::resolve_role(role.clone());
+                            output["role"] = serde_json::json!(effective.name());
+                            output["capabilities"] =
+                                whoami::role_capabilities_json(&cli.path, effective.name())
+                                    .unwrap_or_else(|e| die(exit_code::ERROR, e.to_string()));
+                        }
+                        if *dashboard {
+                            output["dashboard"] = serde_json::json!(whoami::build_dashboard());
+                        }
                         println!("{}", serde_json::to_string_pretty(&output).unwrap());
                     }
                     Err(e) => die(
@@ -2590,13 +2623,13 @@ async fn main() {
             }
 
             // --dashboard flag: show layered system dashboard
-            if *dashboard {
+            if !*json && *dashboard {
                 whoami::print_dashboard();
             }
             // --capabilities flag: show agent capabilities for the specified --agent/--role
-            if *capabilities {
+            if !*json && *capabilities {
                 let filter = role.as_deref().map(|r| format!("agent/{}", r));
-                if let Err(e) = b00t_cli::whoami::discover_capabilities(filter.as_deref()) {
+                if let Err(e) = whoami::discover_capabilities_at(&cli.path, filter.as_deref()) {
                     eprintln!("Error: {}", e);
                     std::process::exit(1);
                 }

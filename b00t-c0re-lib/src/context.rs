@@ -100,7 +100,13 @@ impl B00tContext {
         // Check other environment variables
         std::env::var("_B00T_AGENT")
             .or_else(|_| std::env::var("B00T_AGENT"))
-            .unwrap_or_else(|_| "🤖 Claude Code".to_string())
+            .unwrap_or_else(|_| {
+                if crate::runtime_env::codex_managed() {
+                    "codex".to_string()
+                } else {
+                    "🤖 Claude Code".to_string()
+                }
+            })
     }
 
     /// Get model size identifier  

@@ -1,0 +1,18 @@
+{
+  "role": "executive",
+  "stores": {
+    "home": ".b00t/_b00t_",
+    "legacy": ".dotfiles/_b00t_",
+    "project": "work/_b00t_",
+    "custom": "isolated/datums"
+  },
+  "agent": "codex",
+  "override": "explicit-test-agent",
+  "thread": "test-session",
+  "required": [
+    "b00t.cli",
+    "just.cli",
+    "git.cli",
+    "gh.cli"
+  ]
+}

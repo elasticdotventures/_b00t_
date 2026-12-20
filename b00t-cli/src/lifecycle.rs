@@ -57,6 +57,18 @@ pub fn create_mcp_toml_config(package: &BootDatum, path: &str) -> Result<()> {
 
 // ── Path resolution ────────────────────────────────────────────────────
 
+/// Resolve a selected profile without the legacy fallback. Its canonical
+/// parent owns the role supplements, even through a symlink or a "..".
+pub(crate) fn selected_datum_dir(path: &str) -> Result<std::path::PathBuf> {
+    let selected = shellexpand::tilde(path);
+    let dir = std::path::Path::new(selected.as_ref());
+    anyhow::ensure!(
+        dir.is_dir(),
+        "no datum directory at {selected} — check --path or run `b00t up`"
+    );
+    Ok(dir.canonicalize()?)
+}
+
 pub fn get_expanded_path(path: &str) -> Result<std::path::PathBuf> {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -180,7 +192,16 @@ pub fn get_config(
         v
     };
 
-    for dir in &dirs {
+    get_config_in(command, &dirs)
+}
+
+/// A caller that has already selected a profile must not silently gain
+/// capabilities from the working directory's project.
+pub(crate) fn get_config_in(
+    command: &str,
+    dirs: &[std::path::PathBuf],
+) -> Result<(UnifiedConfig, String), Box<dyn std::error::Error>> {
+    for dir in dirs {
         for base in DatumType::all_base_suffixes() {
             for ext in [".tomllmd", ".tomllm", ".toml"] {
                 let p = dir.join(format!("{}{}{}", command, base, ext));
