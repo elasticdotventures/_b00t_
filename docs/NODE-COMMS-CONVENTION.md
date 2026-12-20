@@ -196,8 +196,9 @@ Reuse what exists first:
 | ingest + chunk + retrieve | `b00t-grok` / `b00t-grok-py` (Qdrant, RAG-Anything, crawl4ai) | already multimodal-aware; MCP surface exists |
 | embeddings, local, no API key | `b00t-embed` / `b00t-embed-serve` (embed_anything, Qwen3-Embedding) | add a vision embedder for rendered images |
 | repo → wiki pages | DeepWiki-Open (AsyncFuncAI/deepwiki-open, Ollama-capable) | output is markdown, which becomes ingest input |
-| vector store, hive-wide | Qdrant (b00t-grok's choice) | ⚠️ disabled on some nodes per SOUL.tomllm |
-| vector store, node-local / embedded | LanceDB (Rust `lancedb`, Lance format: versioned, vectors and blobs in one table, no daemon) | only if a Qdrant daemon is unwanted on maccass; adds a second backend, so needs an operator decision |
+| vector store (primary, decided 2026-12-20) | LanceDB (Rust `lancedb`, Lance format: versioned, vectors and blobs in one table, no daemon) | node-local and embedded; works on maccass |
+| vector store (secondary) | Postgres + pgvector, plus Rust (pgrx) extensions | shared, queryable with SQL; joins with relational app data |
+| vector store (fallback) | Qdrant (b00t-grok's current backend) | keep working; ⚠️ disabled on some nodes per SOUL.tomllm |
 
 Per-modality indexing rule (each artifact stored once, by content hash, with ≥ 2 views):
 
@@ -215,9 +216,12 @@ Do not embed raw binaries (`.blend`, `.kicad_pcb` zips). Index sidecars and keep
 Sync: the store is the source of truth. Nodes ingest locally and push by content hash, so
 duplicate uploads are free. A node with no network still answers queries from its local shard.
 
-Open decisions for the operator: (1) Qdrant everywhere, or LanceDB on nodes plus Qdrant hive-wide;
-(2) which vision embedder (CLIP/SigLIP-class vs Qwen-VL hidden states); (3) whether DeepWiki-Open
-runs per repo on a schedule or on push.
+Decided (operator, 2026-12-20): storage order is LanceDB → Postgres/pgvector (+ Rust extensions)
+→ Qdrant fallback. b00t-grok needs a storage trait with these three backends; Qdrant stays the
+existing implementation until the others land.
+
+Open decisions: (1) which vision embedder (CLIP/SigLIP-class vs Qwen-VL hidden states);
+(2) whether DeepWiki-Open runs per repo on a schedule or on push.
 
 <!-- b00t:map v1
 summary: node-local agent chat (IRC semantics over NATS + JSONL), log layout, CPU/mem lease protocol
