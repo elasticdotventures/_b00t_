@@ -10,6 +10,6 @@
     ["a-very-long-agent-identity-that-exceeds-thirty", "a-very-long-agent-identity-tha"]
   ],
   "channel_valid": ["#node", "#res", "#log", "#task-42", "#a_b"],
-  "channel_invalid": ["node", "#", "#Node", "#has.dot", "#wild*", "#gt>", "# space"],
+  "channel_invalid": ["node", "#", "#Node", "#has.dot", "#wild*", "#gt>", "# space", "#dm"],
   "node_from_hostname": [["maccass.lan", "maccass-lan"], ["SM3LLY", "sm3lly"]]
 }

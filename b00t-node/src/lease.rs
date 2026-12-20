@@ -12,7 +12,7 @@
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 /// Node-wide budget for agent workloads. `cpu_milli` = 1000 per core.
@@ -41,7 +41,10 @@ impl Budget {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaseRequest {
     pub nick: String,
-    pub pid: u32,
+    /// Holder pid. `None` = TTL-only lease (holder renews or it expires);
+    /// use this when the requesting process is a short-lived CLI.
+    #[serde(default)]
+    pub pid: Option<u32>,
     pub mem_mb: u64,
     pub cpu_milli: u64,
     pub ttl_s: i64,
@@ -53,7 +56,8 @@ pub struct LeaseRequest {
 pub struct Lease {
     pub id: String,
     pub nick: String,
-    pub pid: u32,
+    #[serde(default)]
+    pub pid: Option<u32>,
     pub mem_mb: u64,
     pub cpu_milli: u64,
     #[serde(default)]
@@ -112,7 +116,7 @@ impl Ledger {
         let (keep, gone): (Vec<_>, Vec<_>) = self
             .leases
             .drain(..)
-            .partition(|l| l.expires_at > now && alive(l.pid));
+            .partition(|l| l.expires_at > now && l.pid.is_none_or(&alive));
         self.leases = keep;
         gone
     }
@@ -163,13 +167,31 @@ impl Ledger {
 }
 
 /// Best-effort liveness probe (`kill -0 <pid>`); POSIX on Linux + macOS.
+/// EPERM ("not permitted": live pid owned by another user) counts as alive.
 pub fn pid_alive(pid: u32) -> bool {
-    std::process::Command::new("kill")
+    match std::process::Command::new("kill")
         .args(["-0", &pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(true) // can't probe → assume alive; TTL still bounds it
+        .output()
+    {
+        Ok(o) if o.status.success() => true,
+        Ok(o) => String::from_utf8_lossy(&o.stderr)
+            .to_ascii_lowercase()
+            .contains("not permitted"),
+        Err(_) => true, // can't probe → assume alive; TTL still bounds it
+    }
+}
+
+/// Lease id → valid systemd unit-name fragment (`[A-Za-z0-9_-]`).
+pub fn unit_safe(id: &str) -> String {
+    id.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 /// Run `f` on the on-disk ledger under an exclusive flock on `lock_path`,
@@ -190,17 +212,33 @@ pub fn with_ledger<T>(
         .open(lock_path)?;
     lock.lock()?;
     let mut ledger = match fs::read_to_string(json_path) {
-        Ok(s) => serde_json::from_str(&s).map_err(io::Error::other)?,
+        Ok(s) => match serde_json::from_str(&s) {
+            Ok(l) => l,
+            Err(e) => {
+                // torn/corrupt ledger must not wedge every agent: quarantine + restart
+                let bad =
+                    json_path.with_extension(format!("json.corrupt-{}", Utc::now().timestamp()));
+                let _ = fs::rename(json_path, &bad);
+                eprintln!(
+                    "⚠️ b00t-node: corrupt lease ledger ({e}); moved to {}",
+                    bad.display()
+                );
+                Ledger::new(default_budget)
+            }
+        },
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ledger::new(default_budget),
         Err(e) => return Err(e),
     };
+    // budget is operator config (env), not ledger state: re-apply on every access
+    ledger.budget = default_budget;
     let reaped = ledger.reap(Utc::now(), pid_alive);
     let out = f(&mut ledger);
     let tmp = json_path.with_extension("json.tmp");
-    fs::write(
-        &tmp,
-        serde_json::to_vec_pretty(&ledger).map_err(io::Error::other)?,
-    )?;
+    {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(&serde_json::to_vec_pretty(&ledger).map_err(io::Error::other)?)?;
+        f.sync_all()?; // durable before rename: a crash never leaves a torn ledger
+    }
     fs::rename(&tmp, json_path)?;
     lock.unlock()?;
     Ok((out, reaped))

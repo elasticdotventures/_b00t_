@@ -132,7 +132,8 @@ impl Channel {
             && body
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
-        if ok {
+        // `#dm` is reserved: its token collides with the irc/dm/<nick>/ log tree
+        if ok && body != "dm" {
             Ok(Channel(s.to_string()))
         } else {
             Err(NameError::Channel(s.to_string()))
@@ -166,7 +167,27 @@ impl fmt::Display for Channel {
 /// Node name as a single NATS token: hostname lowercased, '.' → '-'
 /// (`maccass.lan` → `maccass-lan`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct NodeName(pub String);
+
+impl TryFrom<String> for NodeName {
+    type Error = NameError;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        // already-normalized names must round-trip unchanged
+        NodeName::from_hostname(&s).and_then(|n| {
+            if n.0 == s {
+                Ok(n)
+            } else {
+                Err(NameError::Node(s))
+            }
+        })
+    }
+}
+impl From<NodeName> for String {
+    fn from(n: NodeName) -> String {
+        n.0
+    }
+}
 
 impl NodeName {
     pub fn from_hostname(h: &str) -> Result<Self, NameError> {

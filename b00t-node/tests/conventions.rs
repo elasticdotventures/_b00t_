@@ -1,7 +1,7 @@
 //! Contract tests for docs/NODE-COMMS-CONVENTION.md. Data lives in tests/fixtures/*.json.
 
 use b00t_node::irc::{CH_NODE, Target};
-use b00t_node::lease::{LeaseError, LeaseRequest};
+use b00t_node::lease::{LeaseError, LeaseRequest, with_ledger};
 use b00t_node::limits::{Os, enforce_argv};
 use b00t_node::{Budget, Channel, Command, Ledger, Line, Nick, NodeHome, NodeName};
 use chrono::{Duration, NaiveDate, Utc};
@@ -133,7 +133,7 @@ fn lease_scenario_from_fixture() {
             "request" => {
                 let req = LeaseRequest {
                     nick: step["nick"].as_str().unwrap().into(),
-                    pid: 1,
+                    pid: Some(1),
                     mem_mb: step["mem_mb"].as_u64().unwrap(),
                     cpu_milli: step["cpu_milli"].as_u64().unwrap(),
                     ttl_s: step["ttl_s"].as_i64().unwrap(),
@@ -183,7 +183,7 @@ fn dead_pid_lease_is_reaped() {
     });
     let req = LeaseRequest {
         nick: "x".into(),
-        pid: 999_999,
+        pid: Some(999_999),
         mem_mb: 100,
         cpu_milli: 100,
         ttl_s: 3600,
@@ -202,7 +202,7 @@ fn enforcement_argv_per_os() {
     });
     let req = LeaseRequest {
         nick: "opus".into(),
-        pid: 1,
+        pid: Some(1),
         mem_mb: 4000,
         cpu_milli: 1500,
         ttl_s: 60,
@@ -221,4 +221,133 @@ fn enforcement_argv_per_os() {
         "taskpolicy -c utility cargo build"
     );
     assert_eq!(enforce_argv(Os::Other, &lease, &cmd), cmd);
+}
+
+#[test]
+fn unit_name_is_systemd_safe_for_any_legal_nick() {
+    // RFC 2812 nicks may contain []{}|^\` which systemd unit names reject
+    let mut ledger = Ledger::new(Budget {
+        mem_mb: 100,
+        cpu_milli: 100,
+    });
+    let nick = Nick::from_agent_id("{{_B00T_Agent}}");
+    let req = LeaseRequest {
+        nick: nick.to_string(),
+        pid: None,
+        mem_mb: 0,
+        cpu_milli: 5,
+        ttl_s: 60,
+        purpose: String::new(),
+    };
+    let lease = ledger.request(&req, Utc::now()).unwrap();
+    let argv = enforce_argv(Os::Linux, &lease, &["true".to_string()]);
+    let unit = argv.iter().find(|a| a.starts_with("--unit=")).unwrap();
+    assert!(
+        unit["--unit=".len()..]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+        "{unit}"
+    );
+    assert!(
+        argv.contains(&"MemoryMax=16M".to_string()),
+        "mem floor: {argv:?}"
+    );
+    assert!(
+        argv.contains(&"CPUQuota=1%".to_string()),
+        "cpu floor: {argv:?}"
+    );
+}
+
+#[test]
+fn ttl_only_lease_survives_pid_probe() {
+    let mut ledger = Ledger::new(Budget {
+        mem_mb: 100,
+        cpu_milli: 100,
+    });
+    let req = LeaseRequest {
+        nick: "x".into(),
+        pid: None,
+        mem_mb: 10,
+        cpu_milli: 10,
+        ttl_s: 60,
+        purpose: String::new(),
+    };
+    ledger.request(&req, Utc::now()).unwrap();
+    assert!(
+        ledger.reap(Utc::now(), |_| false).is_empty(),
+        "pid=None must not be pid-reaped"
+    );
+    assert_eq!(
+        ledger
+            .reap(Utc::now() + Duration::seconds(61), |_| true)
+            .len(),
+        1,
+        "TTL still bounds it"
+    );
+}
+
+#[test]
+fn corrupt_ledger_is_quarantined_not_fatal() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = NodeHome::new(dir.path());
+    std::fs::write(home.leases_json(), "{\"budget\": {\"mem").unwrap(); // torn write
+    let b = Budget {
+        mem_mb: 64,
+        cpu_milli: 64,
+    };
+    let (free, _) = with_ledger(&home.leases_json(), &home.leases_lock(), b, |l| l.free()).unwrap();
+    assert_eq!(free, (64, 64));
+    let quarantined = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().contains("corrupt-"))
+        .count();
+    assert_eq!(quarantined, 1);
+}
+
+#[test]
+fn node_name_deserialization_is_validated() {
+    assert!(serde_json::from_str::<NodeName>("\"maccass-lan\"").is_ok());
+    assert!(
+        serde_json::from_str::<NodeName>("\"maccass.lan\"").is_err(),
+        "must be pre-normalized"
+    );
+    assert!(serde_json::from_str::<NodeName>("\"../etc\"").is_err());
+}
+
+#[test]
+fn ledger_admission_holds_across_processes() {
+    // 8 concurrent CLI processes ask for 1000MB each against a 4000MB budget:
+    // exactly 4 GRANT (exit 0), 4 DENY (exit 75). Proves the flock, not just threads.
+    let dir = tempfile::tempdir().unwrap();
+    let kids: Vec<_> = (0..8)
+        .map(|i| {
+            std::process::Command::new(env!("CARGO_BIN_EXE_b00t-node"))
+                .args([
+                    "--nick",
+                    &format!("p{i}"),
+                    "lease",
+                    "request",
+                    "--mem-mb",
+                    "1000",
+                    "--cpu-milli",
+                    "1",
+                    "--ttl-s",
+                    "60",
+                ])
+                .env("B00T_NODE_HOME", dir.path())
+                .env("B00T_NODE", "test-node")
+                .env("B00T_NODE_MEM_MB", "4000")
+                .env("B00T_NODE_CPU_MILLI", "4000")
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let codes: Vec<i32> = kids
+        .into_iter()
+        .map(|mut c| c.wait().unwrap().code().unwrap())
+        .collect();
+    assert_eq!(codes.iter().filter(|&&c| c == 0).count(), 4, "{codes:?}");
+    assert_eq!(codes.iter().filter(|&&c| c == 75).count(), 4, "{codes:?}");
 }

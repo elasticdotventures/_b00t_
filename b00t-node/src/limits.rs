@@ -11,7 +11,7 @@
 //! Apple silicon. The lease is still admission-controlled; overruns are
 //! detected by RSS sampling (spec §5.4), not by the kernel.
 
-use crate::lease::Lease;
+use crate::lease::{Lease, unit_safe};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
@@ -41,25 +41,50 @@ pub fn macos_clamp(cpu_milli: u64) -> &'static str {
     }
 }
 
+/// Linux: can this shell reach a systemd user manager? (`systemd-run --user`
+/// fails in containers, CI, ssh sessions without linger.)
+pub fn systemd_user_available() -> bool {
+    std::process::Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Enforcement OS for this host; Linux degrades to passthrough when no user
+/// manager exists. Returns (os, degraded_reason).
+pub fn effective_os() -> (Os, Option<&'static str>) {
+    match Os::current() {
+        Os::Linux if !systemd_user_available() => (
+            Os::Other,
+            Some("no systemd user manager; running UNENFORCED"),
+        ),
+        os => (os, None),
+    }
+}
+
 pub fn enforce_argv(os: Os, lease: &Lease, cmd: &[String]) -> Vec<String> {
     let mut v: Vec<String> = match os {
         Os::Linux => {
-            let high = lease.mem_mb * 9 / 10;
+            let mem = lease.mem_mb.max(16); // MemoryMax=0 would OOM-kill instantly
+            let high = mem * 9 / 10;
             vec![
                 "systemd-run".into(),
                 "--user".into(),
                 "--scope".into(),
                 "--quiet".into(),
-                format!("--unit=b00t-lease-{}", lease.id),
+                format!("--unit=b00t-lease-{}", unit_safe(&lease.id)),
                 "-p".into(),
                 format!("MemoryHigh={high}M"),
                 "-p".into(),
-                format!("MemoryMax={}M", lease.mem_mb),
+                format!("MemoryMax={mem}M"),
                 "-p".into(),
                 "MemorySwapMax=0".into(),
                 "-p".into(),
                 // CPUQuota is % of ONE cpu: 1500 milli → 150%
-                format!("CPUQuota={}%", lease.cpu_milli / 10),
+                format!("CPUQuota={}%", (lease.cpu_milli / 10).max(1)),
                 "--".into(),
             ]
         }

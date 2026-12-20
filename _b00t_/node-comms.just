@@ -2,9 +2,13 @@
 # Spec: docs/NODE-COMMS-CONVENTION.md · crate: b00t-node
 # Usage: just node-comms::say '#node' hello | just node-comms::run 4096 2000 cargo build
 
+# 🚩 args reach the shell ONLY as "$1"/"$@" (never {{interpolated}}): agent-supplied
+#    text like `hi; rm -rf ~` stays one quoted argv element.
+set positional-arguments
+
 bin := "cargo run -q -p b00t-node --"
 
-# contract tests (names, subjects, JSONL concurrency, lease admission, enforcement argv)
+# contract tests (names, subjects, JSONL concurrency, cross-process admission, enforcement argv)
 test:
     cargo test -p b00t-node
 
@@ -14,24 +18,24 @@ whoami:
 
 # PRIVMSG a #channel or nick; set NATS=1 to also `nats pub`
 say target +text:
-    {{bin}} say {{ if env_var_or_default("NATS", "") == "1" { "--nats" } else { "" } }} '{{target}}' {{text}}
+    {{bin}} say ${NATS:+--nats} "$@"
 
-# last N lines of a channel, IRC-rendered
+# last N lines of a #channel or nick, IRC-rendered
 tail target n="20":
-    {{bin}} tail '{{target}}' -n {{n}} --irc
+    {{bin}} tail "$1" -n "$2" --irc
 
-# live follow (broker-less): tail -F today's channel file
-follow chan="node":
-    tail -F "${B00T_NODE_HOME:-$HOME/.b00t/node}/irc/{{chan}}/$(date -u +%F).jsonl"
+# live follow (broker-less): tail -F today's file for #channel
+follow target="#node":
+    tail -F "${B00T_NODE_HOME:-$HOME/.b00t/node}/irc/${1#\#}/$(date -u +%F).jsonl"
 
 # lease ledger: budget, free, live leases
 status:
     {{bin}} lease status
 
-# acquire lease → run under OS limits → release (exit 75 = denied, retry later)
+# acquire lease → run under OS limits (renewed) → release (exit 75 = denied, retry later)
 run mem_mb cpu_milli +cmd:
-    {{bin}} run --mem-mb {{mem_mb}} --cpu-milli {{cpu_milli}} -- {{cmd}}
+    m="$1"; c="$2"; shift 2; {{bin}} run --mem-mb "$m" --cpu-milli "$c" -- "$@"
 
 # drop channel logs older than N days
 prune days="14":
-    {{bin}} prune --keep-days {{days}}
+    {{bin}} prune --keep-days "$1"

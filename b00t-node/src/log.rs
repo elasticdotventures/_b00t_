@@ -110,8 +110,13 @@ impl NodeHome {
                 Err(e) => return Err(e),
             };
             for ent in rd {
-                let p = ent?.path();
-                if p.is_dir() {
+                let ent = ent?;
+                let p = ent.path();
+                let ft = ent.file_type()?; // does not follow symlinks
+                if ft.is_symlink() {
+                    continue;
+                }
+                if ft.is_dir() {
                     stack.push(p);
                     continue;
                 }

@@ -44,12 +44,13 @@ use colons (`b00t:learn:*`). This spec uses dots. Reconciliation of the colon fa
   non-charset chars → `-`, runs collapsed, leading digit prefixed `a`.
   `claude.opus@maccass` → `claude-opus-maccass`. Override `B00T_NICK`.
 - Nicks MUST be unique per node. On collision (another live pid JOINed `#node` with the same
-  nick in the last presence window) the newcomer MUST append `_`.
+  nick in the last presence window) the newcomer MUST append `_`. (Agent responsibility; the v1
+  reference CLI does not detect collisions.)
 
 ## 4. Chat
 
 ### 4.1 Channels
-`#` + 1–49 of `[a-z0-9_-]` (NATS-token-safe; no `.`, `*`, `>`).
+`#` + 1–49 of `[a-z0-9_-]` (NATS-token-safe; no `.`, `*`, `>`). `#dm` is reserved (log-tree collision).
 
 | Channel | MUST/SHOULD | Use |
 |---|---|---|
@@ -122,8 +123,13 @@ sequenceDiagram
 
 - Agents MUST take a lease before work expected to exceed 1 core or 1 GB for > 60 s
   (builds, model inference, test suites, container runs).
-- Leases MUST carry a TTL; long jobs MUST renew before expiry. Expired or dead-pid leases are
-  reaped on every ledger access — a crashed agent leaks budget for ≤ TTL.
+- Leases MUST carry a TTL; long jobs MUST renew before expiry (`run` renews at TTL/2 itself).
+  Expired or dead-pid leases are reaped on every ledger access, so a crashed agent leaks budget
+  for ≤ TTL. A lease MAY omit `pid` (TTL-only) when the requester is a short-lived CLI; a pid
+  owned by another user (EPERM on `kill -0`) counts as alive.
+- The budget comes from env on every access, so changing `B00T_NODE_*` takes effect immediately.
+- The ledger write is tmp + fsync + rename. A corrupt ledger is quarantined as
+  `leases.json.corrupt-<ts>` and restarted empty; it never blocks admission.
 - DENY is not an error: back off (RECOMMENDED exponential, cap 5 min) and retry, or shrink the ask.
 - Admission is cooperative. `b00t hive` guards SHOULD flag heavy commands run without a lease
   (follow-up).
@@ -136,7 +142,13 @@ sequenceDiagram
 | macOS | `taskpolicy -c utility` (< 2 cores) / `-c background` (≥ 2 cores) | none ⚠️ | soft (QoS) |
 | other | passthrough | none | none |
 
-`just node-comms::run <mem_mb> <cpu_milli> <cmd…>` = lease → announce → enforce → release.
+If `systemctl --user` is unreachable (containers, CI, ssh without linger), Linux degrades to
+passthrough and posts `WARN … UNENFORCED` on `#log`. Unit names use the lease id with every
+char outside `[A-Za-z0-9_-]` mapped to `_`. Floors: MemoryMax ≥ 16M, CPUQuota ≥ 1%. Exit code
+is the child's, or 128+signal (OOM-kill → 137). `run` writes chat echoes to stderr so the
+child's stdout stays pipeable.
+
+`just node-comms::run <mem_mb> <cpu_milli> <cmd…>` = lease → announce → enforce → renew → release.
 Containers keep the podman steward rules (`--memory`, OCI limits hook); the lease is in addition.
 
 ### 5.4 macOS watchdog (follow-up)

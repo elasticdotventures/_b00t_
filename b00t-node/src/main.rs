@@ -4,20 +4,25 @@
 //! b00t-node whoami                                  # nick=… node=… home=…
 //! b00t-node say '#node' hello                        # append + print subject\tjson
 //! b00t-node say '#node' hello --nats                 # …and `nats pub` it
+//! b00t-node topic '#task-42' "fix posture classifier"
+//! b00t-node quit "done"                              # QUIT on #node
 //! b00t-node tail '#res' -n 20 --irc                  # :nick!pid@node NOTICE #res :…
 //! b00t-node lease request --mem-mb 4096 --cpu-milli 2000 --ttl-s 900 --purpose build
 //! b00t-node lease status | release <id> | renew <id>
-//! b00t-node run --mem-mb 4096 --cpu-milli 2000 -- cargo build   # lease+enforce+release
+//! b00t-node run --mem-mb 4096 --cpu-milli 2000 -- cargo build   # lease+enforce+renew+release
 //! b00t-node prune --keep-days 14
 //! ```
 
-use b00t_node::irc::{CH_RES, Target};
+use b00t_node::irc::{CH_LOG, CH_NODE, CH_RES, Target};
 use b00t_node::lease::{LeaseRequest, with_ledger};
-use b00t_node::limits::{Os, enforce_argv};
+use b00t_node::limits::{effective_os, enforce_argv};
 use b00t_node::{Budget, Channel, Command, Line, Nick, NodeHome, NodeName};
 use chrono::Utc;
 use clap::{Parser, Subcommand};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 #[derive(Parser)]
 #[command(
@@ -57,6 +62,21 @@ enum Cmd {
         #[arg(long)]
         nats: bool,
     },
+    /// Set a channel topic (what the channel is currently for)
+    Topic {
+        channel: String,
+        #[arg(required = true, trailing_var_arg = true)]
+        text: Vec<String>,
+        #[arg(long)]
+        nats: bool,
+    },
+    /// Leave the node (posted on #node)
+    Quit {
+        #[arg(trailing_var_arg = true)]
+        text: Vec<String>,
+        #[arg(long)]
+        nats: bool,
+    },
     Tail {
         target: String,
         #[arg(short, default_value_t = 20)]
@@ -69,13 +89,14 @@ enum Cmd {
         #[command(subcommand)]
         op: LeaseOp,
     },
-    /// Acquire lease, announce on #res, run under OS limits, release.
+    /// Acquire lease, announce on #res, run under OS limits (renewing), release.
     Run {
         #[arg(long)]
         mem_mb: u64,
         #[arg(long)]
         cpu_milli: u64,
-        #[arg(long, default_value_t = 3600)]
+        /// Liveness bound; renewed every ttl/2 while the command runs
+        #[arg(long, default_value_t = 300)]
         ttl_s: i64,
         #[arg(long, default_value = "")]
         purpose: String,
@@ -102,7 +123,7 @@ enum LeaseOp {
         ttl_s: i64,
         #[arg(long, default_value = "")]
         purpose: String,
-        /// Holder pid (default: parent shell, so the lease outlives this CLI)
+        /// Holder pid; reaped when it dies. Omit for a TTL-only lease (renew it).
         #[arg(long)]
         pid: Option<u32>,
     },
@@ -121,6 +142,8 @@ struct Ctx {
     home: NodeHome,
     node: NodeName,
     nick: Nick,
+    /// Echo `subject\tjson` to stderr instead of stdout (keeps `run` stdout clean)
+    echo_stderr: bool,
 }
 
 impl Ctx {
@@ -137,7 +160,12 @@ impl Ctx {
             line = line.with_meta(k, v.clone());
         }
         self.home.append(&line)?;
-        println!("{}\t{}", line.subject(), line.to_json());
+        let out = format!("{}\t{}", line.subject(), line.to_json());
+        if self.echo_stderr {
+            eprintln!("{out}")
+        } else {
+            println!("{out}")
+        }
         if nats {
             let st = std::process::Command::new("nats")
                 .args(["pub", &line.subject(), &line.to_json()])
@@ -166,15 +194,22 @@ fn main() -> ExitCode {
     }
 }
 
-fn parent_pid() -> u32 {
-    // POSIX `ps -o ppid= -p <pid>`; falls back to own pid
-    std::process::Command::new("ps")
-        .args(["-o", "ppid=", "-p", &std::process::id().to_string()])
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or_else(std::process::id)
+/// Shell convention: exit code, or 128+signal when killed (OOM-kill → 137).
+fn status_code(st: std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = st.signal() {
+            return 128 + sig;
+        }
+    }
+    st.code().unwrap_or(1)
+}
+
+fn grant_body(id: &str, mem_mb: u64, cpu_milli: u64, purpose: &str) -> String {
+    format!("GRANT {id} mem={mem_mb}MB cpu={cpu_milli}m {purpose}")
+        .trim_end()
+        .to_string()
 }
 
 fn run(cli: Cli) -> anyhow_lite::Result<ExitCode> {
@@ -182,12 +217,15 @@ fn run(cli: Cli) -> anyhow_lite::Result<ExitCode> {
         Some(n) => Nick::parse(&n)?,
         None => Nick::from_env(),
     };
+    let echo_stderr = matches!(cli.cmd, Cmd::Run { .. });
     let ctx = Ctx {
         home: NodeHome::from_env(),
         node: NodeName::from_env(),
         nick,
+        echo_stderr,
     };
-    let res = Target::Channel(Channel::parse(CH_RES)?);
+    let ch = |c: &str| Channel::parse(c).map(Target::Channel);
+    let res = ch(CH_RES)?;
     let budget = Budget::from_env();
     let (lj, ll) = (ctx.home.leases_json(), ctx.home.leases_lock());
 
@@ -211,20 +249,16 @@ fn run(cli: Cli) -> anyhow_lite::Result<ExitCode> {
             };
             ctx.emit(cmd, Target::parse(&target)?, &text.join(" "), nats, &[])?;
         }
-        Cmd::Join { channel, nats } => ctx.emit(
-            Command::Join,
-            Target::Channel(Channel::parse(&channel)?),
-            "",
+        Cmd::Join { channel, nats } => ctx.emit(Command::Join, ch(&channel)?, "", nats, &[])?,
+        Cmd::Part { channel, nats } => ctx.emit(Command::Part, ch(&channel)?, "", nats, &[])?,
+        Cmd::Topic {
+            channel,
+            text,
             nats,
-            &[],
-        )?,
-        Cmd::Part { channel, nats } => ctx.emit(
-            Command::Part,
-            Target::Channel(Channel::parse(&channel)?),
-            "",
-            nats,
-            &[],
-        )?,
+        } => ctx.emit(Command::Topic, ch(&channel)?, &text.join(" "), nats, &[])?,
+        Cmd::Quit { text, nats } => {
+            ctx.emit(Command::Quit, ch(CH_NODE)?, &text.join(" "), nats, &[])?
+        }
         Cmd::Tail { target, n, irc } => {
             for l in ctx.home.tail_today(&Target::parse(&target)?, n)? {
                 println!("{}", if irc { l.to_irc() } else { l.to_json() });
@@ -240,7 +274,7 @@ fn run(cli: Cli) -> anyhow_lite::Result<ExitCode> {
             } => {
                 let req = LeaseRequest {
                     nick: ctx.nick.to_string(),
-                    pid: pid.unwrap_or_else(parent_pid),
+                    pid,
                     mem_mb,
                     cpu_milli,
                     ttl_s,
@@ -249,13 +283,11 @@ fn run(cli: Cli) -> anyhow_lite::Result<ExitCode> {
                 let (r, _) = with_ledger(&lj, &ll, budget, |l| l.request(&req, Utc::now()))?;
                 match r {
                     Ok(lease) => {
+                        let body = grant_body(&lease.id, mem_mb, cpu_milli, &lease.purpose);
                         ctx.emit(
                             Command::Notice,
                             res,
-                            &format!(
-                                "GRANT {} mem={}MB cpu={}m {}",
-                                lease.id, mem_mb, cpu_milli, lease.purpose
-                            ),
+                            &body,
                             false,
                             &[("lease", serde_json::to_value(&lease)?)],
                         )?;
@@ -286,12 +318,9 @@ fn run(cli: Cli) -> anyhow_lite::Result<ExitCode> {
                 for r in reaped {
                     eprintln!("reaped {}", r.id);
                 }
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(
-                        &serde_json::json!({"budget": l.budget, "free": l.free(), "leases": l.leases})
-                    )?
-                );
+                let v =
+                    serde_json::json!({"budget": l.budget, "free": l.free(), "leases": l.leases});
+                println!("{}", serde_json::to_string_pretty(&v)?);
             }
         },
         Cmd::Run {
@@ -302,9 +331,10 @@ fn run(cli: Cli) -> anyhow_lite::Result<ExitCode> {
             dry_run,
             cmd,
         } => {
+            // holder = this process, which lives exactly as long as the child
             let req = LeaseRequest {
                 nick: ctx.nick.to_string(),
-                pid: std::process::id(),
+                pid: Some(std::process::id()),
                 mem_mb,
                 cpu_milli,
                 ttl_s,
@@ -318,32 +348,62 @@ fn run(cli: Cli) -> anyhow_lite::Result<ExitCode> {
                     return Ok(ExitCode::from(75));
                 }
             };
-            let argv = enforce_argv(Os::current(), &lease, &cmd);
+            let (os, degraded) = effective_os();
+            if let Some(why) = degraded {
+                ctx.emit(
+                    Command::Notice,
+                    ch(CH_LOG)?,
+                    &format!("WARN lease {}: {why}", lease.id),
+                    false,
+                    &[],
+                )?;
+            }
+            let argv = enforce_argv(os, &lease, &cmd);
+            let body = grant_body(&lease.id, mem_mb, cpu_milli, &lease.purpose);
             ctx.emit(
                 Command::Notice,
                 res.clone(),
-                &format!("GRANT {} {}", lease.id, argv.join(" ")),
+                &body,
                 false,
-                &[],
+                &[("argv", argv.clone().into())],
             )?;
+
             let code = if dry_run {
                 println!("{}", argv.join(" "));
                 0
             } else {
-                std::process::Command::new(&argv[0])
+                let mut child = std::process::Command::new(&argv[0])
                     .args(&argv[1..])
-                    .status()?
-                    .code()
-                    .unwrap_or(1)
+                    .spawn()?;
+                // renew at ttl/2 so a long job is never reaped mid-run (spec §5.2)
+                let done = Arc::new(AtomicBool::new(false));
+                let renewer = {
+                    let (done, lj, ll, id) =
+                        (done.clone(), lj.clone(), ll.clone(), lease.id.clone());
+                    let half = Duration::from_secs((ttl_s.max(2) / 2) as u64);
+                    std::thread::spawn(move || {
+                        let tick = Duration::from_millis(200);
+                        let mut waited = Duration::ZERO;
+                        while !done.load(Ordering::Relaxed) {
+                            std::thread::sleep(tick);
+                            waited += tick;
+                            if waited >= half {
+                                waited = Duration::ZERO;
+                                let _ = with_ledger(&lj, &ll, budget, |l| {
+                                    l.renew(&id, ttl_s, Utc::now())
+                                });
+                            }
+                        }
+                    })
+                };
+                let st = child.wait()?;
+                done.store(true, Ordering::Relaxed);
+                let _ = renewer.join();
+                status_code(st)
             };
             let _ = with_ledger(&lj, &ll, budget, |l| l.release(&lease.id))?;
-            ctx.emit(
-                Command::Notice,
-                res,
-                &format!("RELEASE {} exit={code}", lease.id),
-                false,
-                &[("exit", code.into())],
-            )?;
+            let body = format!("RELEASE {} exit={code}", lease.id);
+            ctx.emit(Command::Notice, res, &body, false, &[("exit", code.into())])?;
             return Ok(ExitCode::from(code.clamp(0, 255) as u8));
         }
         Cmd::Prune { keep_days } => {
