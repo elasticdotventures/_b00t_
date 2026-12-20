@@ -197,6 +197,7 @@ Reuse what exists first:
 | embeddings, local, no API key | `b00t-embed` / `b00t-embed-serve` (embed_anything, Qwen3-Embedding) | add a vision embedder for rendered images |
 | repo → wiki pages | DeepWiki-Open (AsyncFuncAI/deepwiki-open, Ollama-capable) | output is markdown, which becomes ingest input |
 | vector store (primary, decided 2026-12-20) | LanceDB (Rust `lancedb`, Lance format: versioned, vectors and blobs in one table, no daemon) | node-local and embedded; works on maccass |
+| query layer | Apache DataFusion (SQL over Lance tables via Lance's DataFusion `TableProvider`) | one Rust SQL engine for joins, filters and analytics across Lance datasets, chat JSONL and Parquet |
 | vector store (secondary) | Postgres + pgvector, plus Rust (pgrx) extensions | shared, queryable with SQL; joins with relational app data |
 | vector store (fallback) | Qdrant (b00t-grok's current backend) | keep working; ⚠️ disabled on some nodes per SOUL.tomllm |
 
@@ -216,7 +217,7 @@ Do not embed raw binaries (`.blend`, `.kicad_pcb` zips). Index sidecars and keep
 Sync: the store is the source of truth. Nodes ingest locally and push by content hash, so
 duplicate uploads are free. A node with no network still answers queries from its local shard.
 
-Decided (operator, 2026-12-20): storage order is LanceDB → Postgres/pgvector (+ Rust extensions)
+Decided (operator, 2026-12-20): LanceDB + DataFusion is the preferred pattern. Storage order is LanceDB → Postgres/pgvector (+ Rust extensions)
 → Qdrant fallback. b00t-grok needs a storage trait with these three backends; Qdrant stays the
 existing implementation until the others land.
 
