@@ -1074,6 +1074,10 @@ android-sandbox:
 
 # ── b00t test harness (ping/pong integration tests) ─────────────────────────
 
+# Check the installed CLI or B00T_TEST_BINARY against isolated executive profiles
+executive-profile-test:
+    @python3 b00t-cli/tests/executive_profile_test.py -v
+
 # Run the b00t integration test harness — verifies 5 key subsystems
 b00t-test-harness:
     @bash _b00t_/scripts/b00t-ping-pong.sh

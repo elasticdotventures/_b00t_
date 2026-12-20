@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 class ExecutiveProfile(unittest.TestCase):
@@ -20,6 +21,9 @@ class ExecutiveProfile(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name)
+        # Keep doctor probes from resolving the caller's git, shell or curl.
+        self.bin = self.home / "empty-bin"
+        self.bin.mkdir()
         self.stores = {}
         for name, relative in self.case["stores"].items():
             store = self.home / relative
@@ -47,7 +51,7 @@ class ExecutiveProfile(unittest.TestCase):
         result = subprocess.run(
             [self.binary, *args],
             cwd=cwd or self.cwd,
-            env={"HOME": str(self.home), "PATH": os.environ["PATH"], **env},
+            env={"HOME": str(self.home), "PATH": str(self.bin), **env},
             capture_output=True, text=True, timeout=30,
         )
         if success:
@@ -152,6 +156,17 @@ class ExecutiveProfile(unittest.TestCase):
         data = json.loads(self.cli("-p", str(store), "whoami", "--json", "--capabilities",
                                    "--role", role))
         self.assertEqual(data["capabilities"][0]["status"], "missing")
+
+    def test_profile_checks_do_not_run_host_path_probes(self):
+        host_bin = self.home / "host-bin"
+        host_bin.mkdir()
+        for command in ("bash", "sh", "curl", "git"):
+            probe = host_bin / command
+            probe.write_text('#!/bin/sh\n: > "$HOME/ran-host-command"\nexit 1\n')
+            probe.chmod(0o700)
+        with patch.dict(os.environ, {"PATH": str(host_bin)}):
+            self.cli("whoami", "--json", "--capabilities", "--role", self.case["role"])
+        self.assertFalse((self.home / "ran-host-command").exists())
 
     def test_capabilities_are_part_of_one_document(self):
         data = json.loads(self.cli("whoami", "--json", "--capabilities", "--role", self.case["role"]))

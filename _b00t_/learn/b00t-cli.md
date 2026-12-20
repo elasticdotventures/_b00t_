@@ -20,3 +20,6 @@ durable-first persistence: record_lesson tried vector store before filesystem wr
 
 ---
 patch apply with stdin '-' does NOT parse unified diffs — it replaces the whole file with stdin content. Until fixed, use: patch apply with stdin '-' does NOT parse unified diffs — it replaces the whole file with stdin content. Until fixed, use python scripted anchored insert for code edits; always wc -l before/after <!-- salvaged:no_colon -->
+
+---
+Profile provenance: Compare whoami and blessing from a neutral directory and the project. Pin --path to the reviewed store and parse all of stdout as one JSON document.
