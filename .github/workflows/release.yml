@@ -33,21 +33,17 @@ jobs:
           fetch-depth: 0
           submodules: false
 
-      - name: Init required vendor submodules
-        shell: bash
-        run: |
-          set -euo pipefail
-          git submodule update --init --depth 1 vendor/tomllm vendor/irontology-mcp vendor/embed-anything-b00t vendor/runpod-sdk
-          # vendor/ledgrrr is a shared worktree on developer machines, not a submodule.
-          git clone --depth 1 --branch main https://github.com/PromptExecution/ledgrrr.git vendor/ledgrrr
-
       - name: Install just
         if: inputs.run_tests
         uses: extractions/setup-just@v2
 
-      - name: Set up Rust toolchain
+      # 🤓 Shared with ci.yml: inits vendor submodules + the NESTED
+      #    vendor/b00tyverse/ledgrrr (b00t-reflect-types path dep), installs
+      #    the toolchain, wires sccache + rust-cache. Only the test step
+      #    needs cargo, so this is gated the same way the toolchain was.
+      - name: Set up Rust workspace
         if: inputs.run_tests
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust-workspace
 
       - name: Resolve release version
         id: version
