@@ -5,6 +5,7 @@ use crate::{DatumType, UnifiedConfig, get_expanded_path};
 use anyhow::{Context, Result};
 use b00t_c0re_lib::TemplateRenderer;
 use std::fs;
+use std::io::Write;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -44,6 +45,7 @@ pub fn whoami(
     skills: Vec<String>,
     full: bool,
 ) -> Result<()> {
+    let mut out = std::io::stdout();
     let expanded_path = crate::lifecycle::selected_datum_dir(path)?;
     let agent_md_path = expanded_path.join("AGENT.md");
 
@@ -75,14 +77,14 @@ pub fn whoami(
             .render(&template_content)
             .context("Failed to render template")?;
 
-        println!("{}", rendered);
+        writeln!(out, "{}", rendered)?;
     }
 
     // 🤓 P2: one-line node identity from soul — context-efficient preamble.
     //    Emits only highest-signal facts; agent runs `b00t soul get node.<key>`
     //    for detail. Silently omitted when no node identity is recorded.
     if let Some(node) = crate::memory_provider::node_summary_from_soul() {
-        println!("🥾 Node: {}  (detail: b00t soul get node.*)", node);
+        writeln!(out, "🥾 Node: {}  (detail: b00t soul get node.*)", node)?;
     }
 
     if full {
@@ -90,19 +92,20 @@ pub fn whoami(
         if let Some(root) = expanded_path.parent() {
             let supplement = root.join("AGENTS").join(format!("--role={role_name}.md"));
             if let Ok(content) = fs::read_to_string(supplement) {
-                println!("\n{}", content);
+                writeln!(out, "\n{}", content)?;
             }
         }
     }
 
     // Append role summary from .role.tomllmd / .role.tomllm / .role.toml
     if let Some(role_details) = try_load_role_datum(role_name, path)? {
-        print_role_summary(&role_details, path, with_skills);
+        print_role_summary(&role_details, path, with_skills)?;
     } else {
-        println!(
+        writeln!(
+            out,
             "⚠️ Role datum '{}' not found or missing required fields",
             role_name
-        );
+        )?;
     }
 
     // 🛡️ Blessing enforcement: warn if task involves _b00t_/ writes without datum-authoring
@@ -116,17 +119,27 @@ pub fn whoami(
         let datum_authoring_path = expanded_path.join("_b00t_/datum-authoring.skill.toml");
         let blessing_loaded = datum_authoring_path.exists();
         if !blessing_loaded {
-            println!();
-            println!(
+            writeln!(out)?;
+            writeln!(
+                out,
                 "🛡️ BLESSING GATE: Task context '{}' involves _b00t_/ datum operations.",
                 task_context
-            );
-            println!("   Required blessing: datum-authoring (→ datum-schema → tomllm-format)");
-            println!("   Run: b00t learn datum-authoring");
-            println!("   This ensures datums use correct field names (tags ≠ type_tags) and tail-map format.");
+            )?;
+            writeln!(
+                out,
+                "   Required blessing: datum-authoring (→ datum-schema → tomllm-format)"
+            )?;
+            writeln!(out, "   Run: b00t learn datum-authoring")?;
+            writeln!(
+                out,
+                "   This ensures datums use correct field names (tags ≠ type_tags) and tail-map format."
+            )?;
         } else {
-            println!();
-            println!("✅ datum-authoring blessing confirmed — _b00t_/ write gate active");
+            writeln!(out)?;
+            writeln!(
+                out,
+                "✅ datum-authoring blessing confirmed — _b00t_/ write gate active"
+            )?;
         }
     }
 
@@ -136,17 +149,20 @@ pub fn whoami(
         if is_auto {
             print_skill_interview(path)?;
         } else {
-            println!("\nSkill load plan:");
+            writeln!(out, "\nSkill load plan:")?;
             for s in &skills {
                 let evidence = check_skill_evidence(s, path);
-                println!("  b00t learn {}  {}", s, evidence);
+                writeln!(out, "  b00t learn {}  {}", s, evidence)?;
             }
         }
     }
 
     if !full {
-        println!();
-        println!("ℹ️  Compact view — run `b00t whoami --full` for the complete AGENT.md protocol dump + role supplement.");
+        writeln!(out)?;
+        writeln!(
+            out,
+            "ℹ️  Compact view — run `b00t whoami --full` for the complete AGENT.md protocol dump + role supplement."
+        )?;
     }
 
     Ok(())
@@ -319,14 +335,15 @@ fn get_config_with_type_preference(
     crate::lifecycle::get_config_in(name, &[expanded_path])
 }
 
-fn print_role_summary(role: &RoleDetails, path: &str, with_skills: bool) {
-    println!("🎭 Role: {}", role.name);
-    println!("💡 {}", role.hint);
+fn print_role_summary(role: &RoleDetails, path: &str, with_skills: bool) -> std::io::Result<()> {
+    let mut out = std::io::stdout();
+    writeln!(out, "🎭 Role: {}", role.name)?;
+    writeln!(out, "💡 {}", role.hint)?;
     // #1204: ACP (Agent Coordination Protocol) address for this role, front-
     // loaded since it's the concrete "how do I reach/address this agent"
     // connection fact — previously computed but never printed anywhere.
     if let Some(prefix) = &role.channel_prefix {
-        println!("📡 ACP channel: {}", prefix);
+        writeln!(out, "📡 ACP channel: {}", prefix)?;
     }
 
     if with_skills && !role.skills.is_empty() {
@@ -352,18 +369,19 @@ fn print_role_summary(role: &RoleDetails, path: &str, with_skills: bool) {
             resolved = resolver.list_for_role(&role.skills);
         }
 
-        println!(
+        writeln!(
+            out,
             "🧠 Skills ({} declared, {} resolved):",
             role.skills.len(),
             resolved.len()
-        );
+        )?;
         for m in &resolved {
             let tags = if m.tags.is_empty() {
                 String::new()
             } else {
                 format!(" [{}]", m.tags.join(", "))
             };
-            println!("   • {} — {}{}", m.name, m.description, tags);
+            writeln!(out, "   • {} — {}{}", m.name, m.description, tags)?;
         }
         // Show unresolved skill names so agent knows what to find
         let resolved_names: std::collections::HashSet<_> =
@@ -374,68 +392,73 @@ fn print_role_summary(role: &RoleDetails, path: &str, with_skills: bool) {
             .filter(|s| !resolved_names.contains(s.as_str()))
             .collect();
         if !unresolved.is_empty() {
-            println!(
+            writeln!(
+                out,
                 "   ⚠️ Unresolved: {} (no skill datum found)",
                 unresolved
                     .iter()
                     .map(|s| s.as_str())
                     .collect::<Vec<_>>()
                     .join(", ")
-            );
+            )?;
         }
     } else if let Some(skills_summary) = summarize_list(&role.skills, 5) {
-        println!(
+        writeln!(
+            out,
             "🧠 Skills: {} (use --with-skills to resolve)",
             skills_summary
-        );
+        )?;
     }
 
     if let Some(compliance_summary) = summarize_list(&role.compliance, 3) {
-        println!("⚖️ Compliance: {}", compliance_summary);
+        writeln!(out, "⚖️ Compliance: {}", compliance_summary)?;
     }
 
     if let Some(deps_summary) = summarize_list(&role.depends_on, 5) {
-        println!("🔗 Dependencies: {}", deps_summary);
+        writeln!(out, "🔗 Dependencies: {}", deps_summary)?;
     }
 
     if let Some(agent_summary) = summarize_list(&role.entangled_agents, 5) {
-        println!("🤖 Sub-agents: {}", agent_summary);
+        writeln!(out, "🤖 Sub-agents: {}", agent_summary)?;
     }
 
     if let Some(cli_summary) = summarize_list(&role.entangled_cli, 5) {
-        println!("🛠️ CLI tools: {}", cli_summary);
+        writeln!(out, "🛠️ CLI tools: {}", cli_summary)?;
     }
 
     if let Some(mcp_summary) = summarize_list(&role.entangled_mcp, 5) {
-        println!("🔌 MCP tools: {}", mcp_summary);
+        writeln!(out, "🔌 MCP tools: {}", mcp_summary)?;
     }
 
     let checks = collect_capability_checks(role, path);
     if !checks.is_empty() {
-        println!("🩺 Capability check:");
+        writeln!(out, "🩺 Capability check:")?;
         for check in checks {
             match check.status {
                 CapabilityStatus::Ready => {
-                    println!("   ✅ {} [{}]", check.reference, check.expected_type);
+                    writeln!(out, "   ✅ {} [{}]", check.reference, check.expected_type)?;
                 }
                 CapabilityStatus::Missing => {
-                    println!(
+                    writeln!(
+                        out,
                         "   ❌ {} [{} missing]",
                         check.reference, check.expected_type
-                    );
+                    )?;
                 }
                 CapabilityStatus::TypeMismatch { found } => {
-                    println!(
+                    writeln!(
+                        out,
                         "   ❌ {} [expected {}, found {}]",
                         check.reference, check.expected_type, found
-                    );
+                    )?;
                 }
                 CapabilityStatus::InvalidReference => {
-                    println!("   ❌ {} [invalid reference format]", check.reference);
+                    writeln!(out, "   ❌ {} [invalid reference format]", check.reference)?;
                 }
             }
         }
     }
+    Ok(())
 }
 
 /// Check if a datum or learn file exists for this skill.
@@ -598,6 +621,7 @@ fn extract_json_string(s: &str, key: &str) -> Option<String> {
 
 /// Interview mode: analyze .b00t/tasks.json → suggest weighted skills
 fn print_skill_interview(path: &str) -> Result<()> {
+    let mut out = std::io::stdout();
     // Tag→skill mapping (deterministic, no LLM required)
     let tag_to_skill: &[(&str, &str)] = &[
         ("bouncer", "bouncer"),
@@ -661,23 +685,26 @@ fn print_skill_interview(path: &str) -> Result<()> {
     ranked.sort_by(|a, b| b.1.cmp(a.1));
 
     if ranked.is_empty() {
-        println!("\nSkill interview: no active task context found — load core skills:");
+        writeln!(
+            out,
+            "\nSkill interview: no active task context found — load core skills:"
+        )?;
         for skill in &["datum", "hive", "sm0l", "bouncer"] {
             let ev = check_skill_evidence(skill, path);
-            println!("  b00t learn {}  {}", skill, ev);
+            writeln!(out, "  b00t learn {}  {}", skill, ev)?;
         }
     } else {
-        println!("\nSkill interview (weighted by task context):");
+        writeln!(out, "\nSkill interview (weighted by task context):")?;
         for (skill, score) in ranked.iter().take(8) {
             let ev = check_skill_evidence(skill, path);
-            println!("  b00t learn {}  [weight:{}]  {}", skill, score, ev);
+            writeln!(out, "  b00t learn {}  [weight:{}]  {}", skill, score, ev)?;
         }
     }
 
     // Task discovery + tier routing
     let tasks = discover_tasks();
     if !tasks.is_empty() {
-        println!("\nTask discovery (from b00t task list + gh issues):");
+        writeln!(out, "\nTask discovery (from b00t task list + gh issues):")?;
         for (id, title) in &tasks {
             let tier = classify_tier(title);
             // derive branch slug: lowercase, spaces→dashes, strip non-alnum/-/#
@@ -698,10 +725,11 @@ fn print_skill_interview(path: &str) -> Result<()> {
                 .join("-");
             let num = id.trim_start_matches('#');
             let branch = format!("task/{}-{}", num, slug);
-            println!(
+            writeln!(
+                out,
                 "  → [{:<8}] {}  {}  git checkout -b {}",
                 tier, id, title, branch
-            );
+            )?;
         }
 
         // Bouncer handoff for first (highest priority) task
@@ -724,11 +752,12 @@ fn print_skill_interview(path: &str) -> Result<()> {
             .join("-");
         let first_num = first_id.trim_start_matches('#');
         let first_branch = format!("task/{}-{}", first_num, first_slug);
-        println!("\nNext action (bouncer handoff):");
-        println!(
+        writeln!(out, "\nNext action (bouncer handoff):")?;
+        writeln!(
+            out,
             "  b00t agent delegate {} --role=ch0nky --tier={}",
             first_branch, first_tier
-        );
+        )?;
     }
 
     Ok(())
@@ -1406,32 +1435,45 @@ fn count_agents() -> DashboardLayer {
     }
 }
 
-/// Print the layered dashboard to stdout
+/// Print the layered dashboard to stdout for existing library callers.
 pub fn print_dashboard() {
+    if let Err(e) = write_dashboard(std::io::stdout()) {
+        if e.kind() != std::io::ErrorKind::BrokenPipe {
+            eprintln!("Error: {e}");
+        }
+    }
+}
+
+/// Let the CLI stop before running any later probes when the reader exits.
+pub fn write_dashboard(mut out: impl Write) -> std::io::Result<()> {
     let layers = build_dashboard();
-    println!(
+    writeln!(
+        out,
         "\n{}",
         crate::ansi::bold("╔══════════════════════════════════════════╗")
-    );
-    println!(
+    )?;
+    writeln!(
+        out,
         "{}",
         crate::ansi::bold("║     b00t Agent System Dashboard           ║")
-    );
-    println!(
+    )?;
+    writeln!(
+        out,
         "{}",
         crate::ansi::bold("╚══════════════════════════════════════════╝")
-    );
-    println!();
+    )?;
+    writeln!(out)?;
 
     for layer in &layers {
         let color_tag = crate::ansi::cyan;
-        println!(
+        writeln!(
+            out,
             "{} z={} {} {}",
             color_tag("┌─"),
             layer.z,
             color_tag(layer.name),
             color_tag(&format!("[{}]", layer.color)),
-        );
+        )?;
         for item in &layer.items {
             let status_char = match item.status {
                 DashboardStatus::Ready => crate::ansi::green("✓"),
@@ -1439,16 +1481,17 @@ pub fn print_dashboard() {
                 DashboardStatus::Critical => crate::ansi::red("✗"),
                 DashboardStatus::Unknown => crate::ansi::dim("?"),
             };
-            println!(
+            writeln!(
+                out,
                 "{} {} {} — {}",
                 crate::ansi::dim("│"),
                 status_char,
                 item.label,
                 crate::ansi::dim(&item.detail),
-            );
+            )?;
         }
-        println!("{}", crate::ansi::dim("└─"));
-        println!();
+        writeln!(out, "{}", crate::ansi::dim("└─"))?;
+        writeln!(out)?;
     }
 
     // Summary health
@@ -1468,14 +1511,16 @@ pub fn print_dashboard() {
         .flat_map(|l| l.items.iter())
         .filter(|i| i.status == DashboardStatus::Critical)
         .count();
-    println!(
+    writeln!(
+        out,
         "{} {} services: {} ready, {} warnings, {} critical",
         crate::ansi::bold("Health:"),
         total,
         crate::ansi::green(&ready.to_string()),
         crate::ansi::yellow(&warnings.to_string()),
         crate::ansi::red(&critical.to_string()),
-    );
+    )?;
+    Ok(())
 }
 
 /// Discover capabilities across the hive — agents, MCP servers, CLI tools, topology.
@@ -1491,22 +1536,31 @@ pub fn discover_capabilities_at(path: &str, filter: Option<&str>) -> Result<()> 
 }
 
 fn discover_capabilities_in(store: &std::path::Path, filter: Option<&str>) -> Result<()> {
+    let mut out = std::io::stdout();
     let datums_dir = store.join("datums");
 
-    println!("{}", crate::ansi::bold("🔍 Hive Capability Discovery"));
-    println!();
+    writeln!(out, "{}", crate::ansi::bold("🔍 Hive Capability Discovery"))?;
+    writeln!(out)?;
 
     // ─── System overview ────────────────────────────────────────────────
-    println!(
+    writeln!(
+        out,
         "{}",
         crate::ansi::dim("b00t — hive agent operating protocol")
-    );
-    println!(
+    )?;
+    writeln!(
+        out,
         "{}",
         crate::ansi::dim("Usage is subjective to task, agent, and system state.")
-    );
-    println!("{}", crate::ansi::dim("Run `b00t whoami --help` for identity, `b00t capabilities --filter <topic>` to explore."));
-    println!();
+    )?;
+    writeln!(
+        out,
+        "{}",
+        crate::ansi::dim(
+            "Run `b00t whoami --help` for identity, `b00t capabilities --filter <topic>` to explore."
+        )
+    )?;
+    writeln!(out)?;
 
     // ─── Count by type ──────────────────────────────────────────────────
     let mut mcp_count = 0usize;
@@ -1537,7 +1591,8 @@ fn discover_capabilities_in(store: &std::path::Path, filter: Option<&str>) -> Re
         }
     }
 
-    println!(
+    writeln!(
+        out,
         "{} {} | {} {} | {} {} | {} {} | {} {}",
         crate::ansi::bold("📊 System:"),
         crate::ansi::cyan(&format!(
@@ -1552,16 +1607,17 @@ fn discover_capabilities_in(store: &std::path::Path, filter: Option<&str>) -> Re
         crate::ansi::cyan(&format!("{} CLI", cli_count)),
         crate::ansi::bold("🧠"),
         crate::ansi::cyan(&format!("{} skills", skill_count)),
-    );
+    )?;
 
     // ─── Agent-role filter ────────────────────────────────────────────────
     if let Some(f) = filter {
         if f.starts_with("agent/") {
             let role = f.strip_prefix("agent/").unwrap_or("");
-            println!(
+            writeln!(
+                out,
                 "{}",
                 crate::ansi::bold(&format!("\n🤖 Filtering for role: {}", role))
-            );
+            )?;
             // Scan agent datums matching this role
             if let Ok(dir) = std::fs::read_dir(&datums_dir) {
                 for entry in dir.filter_map(|e| e.ok()) {
@@ -1572,11 +1628,12 @@ fn discover_capabilities_in(store: &std::path::Path, filter: Option<&str>) -> Re
                     let fname = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
                     if fname.contains(role) {
                         if let Ok(content) = std::fs::read_to_string(&path) {
-                            println!(
+                            writeln!(
+                                out,
                                 "   📄 {} — {} bytes",
                                 crate::ansi::cyan(fname),
                                 content.len()
-                            );
+                            )?;
                         }
                     }
                 }
@@ -1589,7 +1646,8 @@ fn discover_capabilities_in(store: &std::path::Path, filter: Option<&str>) -> Re
     let role_count = count_by_tag(&datums_dir, "role");
     let training_count = count_by_tag(&datums_dir, "training");
     let prd_count = count_by_tag(&datums_dir, "prd");
-    println!(
+    writeln!(
+        out,
         "{} {} {} {} {} {}",
         crate::ansi::dim("Roles:"),
         crate::ansi::cyan(&role_count.to_string()),
@@ -1597,16 +1655,18 @@ fn discover_capabilities_in(store: &std::path::Path, filter: Option<&str>) -> Re
         crate::ansi::cyan(&prd_count.to_string()),
         crate::ansi::dim("Training pipelines:"),
         crate::ansi::cyan(&training_count.to_string()),
-    );
-    println!(
+    )?;
+    writeln!(
+        out,
         "{} b00t ontology export --format=mermaid",
         crate::ansi::dim("View topology:")
-    );
-    println!(
+    )?;
+    writeln!(
+        out,
         "{} b00t ontology export --format=cytoscape --root=<type>",
         crate::ansi::dim("Interactive graph:")
-    );
-    println!();
+    )?;
+    writeln!(out)?;
 
     // ─── Detailed listing (with optional filter) ───────────────────────
     let mut found = 0usize;
@@ -1642,11 +1702,11 @@ fn discover_capabilities_in(store: &std::path::Path, filter: Option<&str>) -> Re
                     (_, _, _, true) => "🧠 Skill",
                     _ => "📄 Datum",
                 };
-                print!("  {} {}", kind, crate::ansi::cyan(&name));
+                write!(out, "  {} {}", kind, crate::ansi::cyan(&name))?;
                 if filter.is_some() {
-                    print!(" — {}", entry.path().display());
+                    write!(out, " — {}", entry.path().display())?;
                 }
-                println!();
+                writeln!(out)?;
                 found += 1;
             }
         }
@@ -1654,24 +1714,28 @@ fn discover_capabilities_in(store: &std::path::Path, filter: Option<&str>) -> Re
 
     if found == 0 {
         if filter.is_some() {
-            println!(
+            writeln!(
+                out,
                 "  {} No capabilities matching filter: {}",
                 crate::ansi::yellow("⚠"),
                 filter.unwrap()
-            );
-            println!(
+            )?;
+            writeln!(
+                out,
                 "  {} Use `b00t ontology export --format=mermaid` to see full topology",
                 crate::ansi::dim("Tip:")
-            );
+            )?;
         } else {
-            println!(
+            writeln!(
+                out,
                 "  {} No capabilities found in {}",
                 crate::ansi::yellow("⚠"),
                 datums_dir.display()
-            );
+            )?;
         }
     } else {
-        println!(
+        writeln!(
+            out,
             "\n{} {} capabilities discovered",
             crate::ansi::green(&found.to_string()),
             if filter.is_some() {
@@ -1679,13 +1743,14 @@ fn discover_capabilities_in(store: &std::path::Path, filter: Option<&str>) -> Re
             } else {
                 "total".into()
             }
-        );
+        )?;
         if filter.is_some() {
-            println!(
+            writeln!(
+                out,
                 "{} b00t ontology export --format=mermaid --root={}",
                 crate::ansi::dim("Explore relationships:"),
                 filter.unwrap()
-            );
+            )?;
         }
     }
 

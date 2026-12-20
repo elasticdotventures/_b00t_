@@ -26,6 +26,7 @@ struct Fixture {
     malformed: String,
     canary: String,
     wrong_type: String,
+    pipe_modes: Vec<Vec<String>>,
     required: Vec<String>,
 }
 
@@ -42,6 +43,7 @@ fn fixture() -> Fixture {
         malformed: s("malformed"),
         canary: s("canary"),
         wrong_type: s("wrong_type"),
+        pipe_modes: serde_json::from_value(v["pipe_modes"].clone()).unwrap(),
         required: serde_json::from_value(v["required"].clone()).unwrap(),
     }
 }
@@ -109,18 +111,28 @@ impl Profile {
         }
     }
 
-    fn command(&self, args: &[&str], cwd: &Path, env: &[(&str, &str)], path: &Path) -> Command {
-        let mut cmd = match std::env::var_os("B00T_TEST_BINARY") {
-            Some(binary) => Command::new(std::path::absolute(binary).unwrap()),
-            None => Command::cargo_bin("b00t-cli").unwrap(),
-        };
+    fn process(
+        &self,
+        args: &[&str],
+        cwd: &Path,
+        env: &[(&str, &str)],
+        path: &Path,
+    ) -> std::process::Command {
+        let binary = std::env::var_os("B00T_TEST_BINARY")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_b00t-cli").into());
+        let mut cmd = std::process::Command::new(std::path::absolute(binary).unwrap());
         cmd.env_clear()
             .env("HOME", &self.home)
             .env("PATH", path)
             .envs(env.iter().copied())
             .current_dir(cwd)
-            .args(args)
-            .timeout(Duration::from_secs(30));
+            .args(args);
+        cmd
+    }
+
+    fn command(&self, args: &[&str], cwd: &Path, env: &[(&str, &str)], path: &Path) -> Command {
+        let mut cmd = Command::from_std(self.process(args, cwd, env, path));
+        cmd.timeout(Duration::from_secs(30));
         cmd
     }
 
@@ -585,4 +597,47 @@ fn preferred_role_rejects_wrong_datum_type() {
     let path = p.stores["custom"].join(format!("{}.role.tomllmd", p.case.role));
     fs::write(path, &p.case.wrong_type).unwrap();
     assert_rejects_preferred_role(&p);
+}
+
+#[test]
+fn whoami_closed_pipe_is_normal_eof() {
+    let p = Profile::new();
+    for mode in &p.case.pipe_modes {
+        let mut args = vec!["whoami", "--role", p.case.role.as_str()];
+        args.extend(mode.iter().map(String::as_str));
+        assert!(!p.ok(&args).trim().is_empty(), "{args:?}");
+        // Close before spawning so this cannot race a short write into an open pipe.
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = p
+            .process(&args, &p.cwd, &[], &p.bin)
+            .stdout(writer)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{mode:?}: {error}");
+        assert!(!error.contains("panicked"), "{mode:?}: {error}");
+    }
+}
+
+#[test]
+fn whoami_reports_other_stdout_failures() {
+    let p = Profile::new();
+    for args in [vec!["whoami"], vec!["whoami", "--json"]] {
+        // A datagram with no peer returns a non-pipe error on both macOS and Linux.
+        // Rust's Stdout can silently accept EBADF from a read-only descriptor.
+        let unbound: std::os::fd::OwnedFd =
+            std::os::unix::net::UnixDatagram::unbound().unwrap().into();
+        let out = p
+            .process(&args, &p.cwd, &[], &p.bin)
+            .stdout(unbound)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {error}");
+        assert!(
+            !error.is_empty() && !error.contains("panicked"),
+            "{args:?}: {error}"
+        );
+    }
 }

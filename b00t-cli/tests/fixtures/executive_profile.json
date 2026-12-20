@@ -17,5 +17,23 @@
   ],
   "canary": "FIXTURE_VALUE_PRIVATE",
   "malformed": "[b00t]\nname = \"FIXTURE_VALUE_PRIVATE\n",
-  "wrong_type": "[b00t]\nname = \"executive\"\ntype = \"cli\"\nhint = \"not a role\"\n"
+  "wrong_type": "[b00t]\nname = \"executive\"\ntype = \"cli\"\nhint = \"not a role\"\n",
+  "pipe_modes": [
+    [],
+    [
+      "--full"
+    ],
+    [
+      "--json"
+    ],
+    [
+      "--dashboard",
+      "--capabilities"
+    ],
+    [
+      "--json",
+      "--dashboard",
+      "--capabilities"
+    ]
+  ]
 }
