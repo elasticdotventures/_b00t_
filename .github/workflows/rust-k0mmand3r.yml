@@ -58,19 +58,24 @@ jobs:
       # python
       # 😉: `maturin generate-ci github`
       ###########################
+      # 🤓 setup-python MUST run before maturin, and maturin MUST be told
+      #    which interpreter to target. Without both, maturin picks the
+      #    runner image's default /usr/bin/python3 (now 3.14) and emits a
+      #    cp314 wheel that `uv pip install` under the 3.12 venv below
+      #    rejects: "no wheels with a matching Python implementation tag".
+      - name: python setup 🐍
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
       - name: maturin setup 🐍
         if: env.SKIP_TESTS == 'false'
         uses: PyO3/maturin-action@v1.40.8
         with:
           command: build
-          args: --release --out dist --features lang-python
+          args: --release --out dist --features lang-python --interpreter python3.12
           working-directory: ${{ env.PROJECT_ROOT }}
       - name: Install uv
         uses: astral-sh/setup-uv@v6
-      - name: python setup 🐍
-        uses: actions/setup-python@v4
-        with:
-          python-version: '3.12'
       - name: run tests 🐍 (python)
         if: ${{ env.SKIP_TESTS == 'false' }}
         run: |
