@@ -201,6 +201,19 @@ Reuse what exists first:
 | vector store (secondary) | Postgres + pgvector, plus Rust (pgrx) extensions | shared, queryable with SQL; joins with relational app data |
 | vector store (fallback) | Qdrant (b00t-grok's current backend) | keep working; ⚠️ disabled on some nodes per SOUL.tomllm |
 
+### 8.1 b00t-grok engines and knowledge packs (operator direction, 2026-12-20)
+
+- `b00t-grok` MUST sit behind one retrieval trait with pluggable engines: LanceDB (default),
+  Postgres/pgvector, Qdrant. Callers name a knowledge base, not an engine.
+- **Knowledge pack** = a static, read-only, versioned snapshot of one knowledge base: a Lance
+  dataset (vectors + chunks + blob refs, with its ANN index built) plus a manifest pinning the
+  embedder model id and dimension. Packs are fetched by name + content hash (object storage or
+  HF Hub dataset repo) and opened lazily, so an agent loads only the pack it needs to search,
+  without a running server and without re-embedding.
+- Engine selection: local pack present → open it; else live LanceDB / pgvector / Qdrant endpoint.
+- Embeddings MUST be stored in Lance/Arrow columns, never JSONL. JSONL in this spec is only for
+  chat event lines (§6); a nightly job MAY ingest those lines into a Lance table.
+
 Per-modality indexing rule (each artifact stored once, by content hash, with ≥ 2 views):
 
 | Artifact | Text view (embedded) | Vision view (embedded) |
