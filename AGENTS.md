@@ -166,10 +166,11 @@ Sharp corner or bug found? REPORT IT — silence hides systemic issues.
   fixed it outright. Correction posted, issue closed as resolved on our side — an honest but
   avoidable false report. The isolated repro is what made the real cause findable at all; do that
   step before filing, not after a maintainer asks for it.
-- 🚩 known-broken (2026-08-04): `b00t lfmf`'s vector-DB backend silently fails to persist
-  ("✅ Lesson recorded" prints even when the write errors) — verify with `b00t lfmf advice
-  <tool>` after recording, don't trust the success message alone. Direct file edits are
-  the reliable fallback until fixed.
+- `b00t lfmf <topic> "<lesson>"` persists (re-verified 2026-12-06 on b00t-cli 0.10.5:
+  record → `b00t lfmf advice <topic>` recalls it; repo scope writes `_b00t_/learn/<topic>.md`
+  in the CURRENT checkout, so run it from the worktree you intend to commit from). The
+  2026-08-04 "✅ Lesson recorded but nothing persisted" failure is gone; the habit stays:
+  paste the `advice` recall line as the evidence row, not the ✅ banner.
 
 ## Hive A2A Collaboration
 
