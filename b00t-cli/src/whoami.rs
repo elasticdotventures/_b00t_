@@ -1,7 +1,7 @@
 use b00t_c0re_role::resolve_role;
 use crate::entanglement::parse_entanglement_ref;
 use crate::skill_resolver::SkillResolver;
-use crate::{get_config, get_expanded_path, DatumType, UnifiedConfig};
+use crate::{DatumType, UnifiedConfig, get_expanded_path};
 use anyhow::{Context, Result};
 use b00t_c0re_lib::TemplateRenderer;
 use std::fs;
@@ -24,9 +24,12 @@ pub fn detect_agent(ignore_env: bool) -> String {
         return "claude".to_string();
     }
 
+    if b00t_c0re_lib::runtime_env::codex_managed() {
+        return "codex".to_string();
+    }
+
     // TODO: Add detection for other agents based on their shell environment:
     // - gemini: specific environment vars set by gemini-cli shell
-    // - codex: specific environment vars set by codex shell
     // - other agents: their respective shell environment indicators
 
     // Return empty string if no agent detected
@@ -41,7 +44,7 @@ pub fn whoami(
     skills: Vec<String>,
     full: bool,
 ) -> Result<()> {
-    let expanded_path = get_expanded_path(path)?;
+    let expanded_path = crate::lifecycle::selected_datum_dir(path)?;
     let agent_md_path = expanded_path.join("AGENT.md");
 
     if !agent_md_path.exists() {
@@ -84,23 +87,16 @@ pub fn whoami(
 
     if full {
         // Append role supplement (AGENTS/--role=<role>.md) BEFORE role datum summary
-        let supplement_candidates = [
-            std::path::PathBuf::from("AGENTS").join(format!("--role={}.md", role_name)),
-            dirs::home_dir()
-                .unwrap_or_default()
-                .join(".b00t/AGENTS")
-                .join(format!("--role={}.md", role_name)),
-        ];
-        for p in &supplement_candidates {
-            if let Ok(content) = fs::read_to_string(p) {
+        if let Some(root) = expanded_path.parent() {
+            let supplement = root.join("AGENTS").join(format!("--role={role_name}.md"));
+            if let Ok(content) = fs::read_to_string(supplement) {
                 println!("\n{}", content);
-                break;
             }
         }
     }
 
     // Append role summary from .role.tomllmd / .role.tomllm / .role.toml
-    if let Some(role_details) = load_role_datum(role_name, path) {
+    if let Some(role_details) = try_load_role_datum(role_name, path)? {
         print_role_summary(&role_details, path, with_skills);
     } else {
         println!(
@@ -169,14 +165,15 @@ pub struct RoleDetails {
     pub channel_prefix: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 struct CapabilityCheck {
     reference: String,
     expected_type: DatumType,
     status: CapabilityStatus,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 enum CapabilityStatus {
     Ready,
     Missing,
@@ -185,17 +182,24 @@ enum CapabilityStatus {
 }
 
 pub fn load_role_datum(role: &str, path: &str) -> Option<RoleDetails> {
-    // 🤓 prefer .role.tomllmd / .role.tomllm / .role.toml over other typed datums with same name
-    let (config, _) = get_config_with_type_preference(role, &DatumType::Role, path).ok()?;
-    let datum = config.b00t;
+    try_load_role_datum(role, path).ok().flatten()
+}
 
-    if let Some(datum_type) = &datum.datum_type {
-        if datum_type != &DatumType::Role {
-            return None;
+fn try_load_role_datum(role: &str, path: &str) -> Result<Option<RoleDetails>> {
+    let store = crate::lifecycle::selected_datum_dir(path)?;
+    // 🤓 prefer .role.tomllmd / .role.tomllm / .role.toml over other typed datums with same name
+    let datum = match crate::lifecycle::selected_role_datum(&store, role)? {
+        Some(datum) => datum,
+        None => {
+            let Ok((config, _)) = crate::lifecycle::get_config_in(role, &[store]) else {
+                return Ok(None);
+            };
+            if !matches!(config.b00t.datum_type, None | Some(DatumType::Role)) {
+                return Ok(None);
+            }
+            config.b00t
         }
-    } else {
-        // Without an explicit type we assume a generic datum is intended for this role
-    }
+    };
 
     let skills = datum.skills.unwrap_or_default();
     let compliance = datum.compliance.unwrap_or_default();
@@ -205,7 +209,7 @@ pub fn load_role_datum(role: &str, path: &str) -> Option<RoleDetails> {
     let entangled_mcp = datum.entangled_mcp.unwrap_or_default();
     let channel_prefix = datum.channel_prefix;
 
-    Some(RoleDetails {
+    Ok(Some(RoleDetails {
         name: datum.name,
         hint: datum.hint,
         skills,
@@ -215,7 +219,7 @@ pub fn load_role_datum(role: &str, path: &str) -> Option<RoleDetails> {
         entangled_cli,
         entangled_mcp,
         channel_prefix,
-    })
+    }))
 }
 
 fn summarize_list(items: &[String], max_items: usize) -> Option<String> {
@@ -232,6 +236,17 @@ fn summarize_list(items: &[String], max_items: usize) -> Option<String> {
     }
 
     Some(summary)
+}
+
+/// Role references are checked against datums, not probed for runtime liveness.
+/// An absent role datum yields `[]`; a role file that exists but does not
+/// load as a role fails closed, so a JSON consumer never mistakes a broken
+/// datum for a role without prerequisites.
+pub fn role_capabilities_json(path: &str, role: &str) -> Result<serde_json::Value> {
+    let Some(details) = try_load_role_datum(role, path)? else {
+        return Ok(serde_json::json!([]));
+    };
+    Ok(serde_json::to_value(collect_capability_checks(&details, path))?)
 }
 
 fn collect_capability_checks(role: &RoleDetails, path: &str) -> Vec<CapabilityCheck> {
@@ -295,33 +310,13 @@ fn get_config_with_type_preference(
     expected_type: &DatumType,
     path: &str,
 ) -> Result<(UnifiedConfig, String), Box<dyn std::error::Error>> {
-    let expanded_path = get_expanded_path(path)?;
-    let base = expected_type.base_suffix();
-    if let Some(result) = get_config_typed(name, base, &expanded_path) {
+    let expanded_path = crate::lifecycle::selected_datum_dir(path)?;
+    if let Some(result) =
+        crate::lifecycle::selected_typed_config(&expanded_path, name, expected_type)?
+    {
         return Ok(result);
     }
-    get_config(name, path)
-}
-
-/// Try typed extensions for `name` — .tomllmd first, then .tomllm, then .toml.
-/// Returns the first match, or falls back to generic get_config.
-fn get_config_typed<'a>(
-    name: &str,
-    base: &str,
-    expanded_path: &std::path::Path,
-) -> Option<(UnifiedConfig, String)> {
-    for ext in [".tomllmd", ".tomllm", ".toml"] {
-        let filename = format!("{}{}{}", name, base, ext);
-        let config_path = expanded_path.join(&filename);
-        if config_path.exists() {
-            if let Ok(content) = fs::read_to_string(&config_path) {
-                if let Ok(config) = toml::from_str::<UnifiedConfig>(&content) {
-                    return Some((config, filename));
-                }
-            }
-        }
-    }
-    None
+    crate::lifecycle::get_config_in(name, &[expanded_path])
 }
 
 fn print_role_summary(role: &RoleDetails, path: &str, with_skills: bool) {
@@ -742,7 +737,7 @@ fn print_skill_interview(path: &str) -> Result<()> {
 /// ─── Dashboard: layered system status for agents ────────────────────────────
 
 /// Layer descriptor for the agent system dashboard.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct DashboardLayer {
     pub z: u8,
     pub name: &'static str,
@@ -750,14 +745,15 @@ pub struct DashboardLayer {
     pub items: Vec<DashboardItem>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct DashboardItem {
     pub label: String,
     pub status: DashboardStatus,
     pub detail: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DashboardStatus {
     Ready,
     Warning,
@@ -1487,7 +1483,15 @@ pub fn discover_capabilities(filter: Option<&str>) -> Result<()> {
     let dotfiles = dirs::home_dir()
         .unwrap_or_default()
         .join(".dotfiles/_b00t_");
-    let datums_dir = dotfiles.join("datums");
+    discover_capabilities_in(&dotfiles, filter)
+}
+
+pub fn discover_capabilities_at(path: &str, filter: Option<&str>) -> Result<()> {
+    discover_capabilities_in(&crate::lifecycle::selected_datum_dir(path)?, filter)
+}
+
+fn discover_capabilities_in(store: &std::path::Path, filter: Option<&str>) -> Result<()> {
+    let datums_dir = store.join("datums");
 
     println!("{}", crate::ansi::bold("🔍 Hive Capability Discovery"));
     println!();
@@ -1753,9 +1757,64 @@ mod tests {
             std::env::remove_var("CLAUDECODE");
             std::env::set_var("_B00T_Agent", "test-agent");
         }
+        // Clear harness markers so the expectation never follows the runner.
+        let saved: Vec<_> = CODEX_VARS.iter().map(|k| (*k, std::env::var_os(k))).collect();
+        unsafe {
+            for k in CODEX_VARS {
+                std::env::remove_var(k);
+            }
+        }
         assert_eq!(detect_agent(true), "");
         unsafe {
             std::env::remove_var("_B00T_Agent");
+            for (k, v) in saved {
+                if let Some(v) = v {
+                    std::env::set_var(k, v);
+                }
+            }
+        }
+    }
+
+    const CODEX_VARS: [&str; 2] = ["CODEX_THREAD_ID", "CODEX_MANAGED_BY_BUN"];
+
+    #[test]
+    fn test_detect_agent_codex_when_env_ignored() {
+        // Ignoring _B00T_Agent still permits detection of the outer harness.
+        let _guard = ENV_MUTEX.lock().unwrap();
+        let saved: Vec<_> = CODEX_VARS.iter().map(|k| (*k, std::env::var_os(k))).collect();
+        unsafe {
+            std::env::remove_var("CLAUDECODE");
+            std::env::remove_var("CODEX_MANAGED_BY_BUN");
+            std::env::set_var("CODEX_THREAD_ID", "test-thread");
+            std::env::set_var("_B00T_Agent", "test-agent");
+        }
+        assert_eq!(detect_agent(true), "codex");
+        unsafe {
+            std::env::remove_var("_B00T_Agent");
+            for (k, v) in saved {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_shipped_role_datums_load_as_roles() {
+        // role_capabilities_json fails closed on unusable role files, so every
+        // shipped role must load.
+        let store = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../_b00t_");
+        let path = store.to_str().unwrap();
+        for entry in fs::read_dir(&store).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Some(role) = name.split(".role.").next().filter(|_| name.contains(".role.")) else {
+                continue;
+            };
+            assert!(
+                role_capabilities_json(path, role).is_ok(),
+                "shipped role {name} does not load"
+            );
         }
     }
 

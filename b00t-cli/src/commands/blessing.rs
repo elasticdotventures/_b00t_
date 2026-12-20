@@ -16,18 +16,8 @@ use crate::datum_utils::get_all_datums;
 use crate::{BootDatum, DatumType};
 use anyhow::Result;
 use std::collections::HashMap;
-use std::path::PathBuf;
 
-fn find_b00t_dir() -> Result<PathBuf> {
-    let b00t = dirs::home_dir()
-        .ok_or_else(|| anyhow::anyhow!("no home dir"))?
-        .join(".b00t")
-        .join("_b00t_");
-    if b00t.exists() {
-        return Ok(b00t);
-    }
-    Err(anyhow::anyhow!("_b00t_ not found — run `b00t up` first"))
-}
+pub const DEFAULT_DATUM_DIR: &str = "~/.b00t/_b00t_";
 
 #[derive(clap::Parser, Clone)]
 pub struct BlessingArgs {
@@ -50,7 +40,14 @@ pub struct BlessingArgs {
 }
 
 pub fn handle_blessing(args: &BlessingArgs) -> Result<()> {
-    let b00t_path = find_b00t_dir()?.to_string_lossy().to_string();
+    handle_blessing_at(args, DEFAULT_DATUM_DIR)
+}
+
+/// Use the CLI-selected store for both dependencies and role supplements.
+/// A missing override must never silently select another profile's unlocks.
+pub fn handle_blessing_at(args: &BlessingArgs, selected: &str) -> Result<()> {
+    let dir = crate::lifecycle::selected_datum_dir(selected)?;
+    let b00t_path = dir.to_string_lossy();
 
     if args.list_roles {
         return list_roles(&b00t_path);
@@ -94,26 +91,21 @@ fn list_roles(b00t_path: &str) -> Result<()> {
     }
 
     // AGENTS/ supplement names
-    if let Ok(agents_dir) =
-        find_b00t_dir().map(|p| p.parent().unwrap_or(p.as_path()).join("AGENTS"))
-    {
-        if agents_dir.exists() {
-            for entry in std::fs::read_dir(&agents_dir)
-                .into_iter()
-                .flatten()
-                .flatten()
-            {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if let Some(role) = name
-                    .strip_prefix("--role=")
-                    .and_then(|s| s.strip_suffix(".md"))
-                {
-                    let line = format!("  {role} (AGENTS/ supplement)");
-                    if !roles.contains(&line) {
-                        roles.push(line);
-                    }
-                }
-            }
+    if let Some(root) = std::path::Path::new(b00t_path).parent() {
+        for entry in std::fs::read_dir(root.join("AGENTS"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name();
+            let Some(role) = name
+                .to_str()
+                .and_then(|s| s.strip_prefix("--role="))
+                .and_then(|s| s.strip_suffix(".md"))
+            else {
+                continue;
+            };
+            roles.push(format!("  {role} (AGENTS/ supplement)"));
         }
     }
 
@@ -223,8 +215,10 @@ impl RoleManifest {
 /// `unlocks`. Extracted from `emit_manifest` so `b00t r0le build` (SP2-03) and
 /// the b00t-mcp unlock gate (SP3-05) share exactly one discovery path.
 pub fn collect_role_unlocks(b00t_path: &str, role: &str) -> Result<RoleManifest> {
+    let store = crate::lifecycle::selected_datum_dir(b00t_path)?;
+    let selected = crate::lifecycle::selected_role_datum(&store, role)?;
     let datums = get_all_datums(b00t_path)?;
-    let role_datum = find_role_datum(&datums, role);
+    let role_datum = selected.as_ref().or_else(|| find_role_datum(&datums, role));
 
     let direct_deps: Vec<String> = role_datum
         .and_then(|d| d.depends_on.clone())
@@ -342,7 +336,7 @@ mod tests {
         let p = dir.path().to_str().unwrap().to_string();
         fs::write(dir.path().join("rust.skill.toml"), "[b00t]\nname = \"rust\"\ntype = \"skill\"\nhint = \"Rust\"\ndepends_on = [\"cargo.cli\"]\nunlocks = [\"cargo.*\", \"rustfmt\"]\n").unwrap();
         fs::write(dir.path().join("cargo.cli.toml"), "[b00t]\nname = \"cargo\"\ntype = \"cli\"\nhint = \"Rust build\"\nunlocks = [\"cargo build\", \"cargo test\"]\n").unwrap();
-        fs::write(dir.path().join("backend.role.toml"), "[b00t]\nname = \"backend\"\ntype = \"skill\"\nhint = \"Backend role\"\ndepends_on = [\"rust.skill\", \"cargo.cli\"]\n").unwrap();
+        fs::write(dir.path().join("backend.role.toml"), "[b00t]\nname = \"backend\"\ntype = \"role\"\nhint = \"Backend role\"\ndepends_on = [\"rust.skill\", \"cargo.cli\"]\n").unwrap();
         p
     }
 
