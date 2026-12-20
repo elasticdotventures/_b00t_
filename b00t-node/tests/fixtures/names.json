@@ -1,0 +1,15 @@
+{
+  "nick_valid": ["claude", "opus-1", "a", "_bot", "[b00t]", "x12345678901234567890123456789"],
+  "nick_invalid": ["", "1abc", "-dash", "has space", "dot.ted", "x1234567890123456789012345678901", "ünï"],
+  "nick_derive": [
+    ["claude.opus@maccass", "claude-opus-maccass"],
+    ["Claude Opus 5.5", "claude-opus-5-5"],
+    ["42agent", "a42agent"],
+    ["--", "agent"],
+    ["", "agent"],
+    ["a-very-long-agent-identity-that-exceeds-thirty", "a-very-long-agent-identity-tha"]
+  ],
+  "channel_valid": ["#node", "#res", "#log", "#task-42", "#a_b"],
+  "channel_invalid": ["node", "#", "#Node", "#has.dot", "#wild*", "#gt>", "# space", "#dm"],
+  "node_from_hostname": [["maccass.lan", "maccass-lan"], ["SM3LLY", "sm3lly"]]
+}

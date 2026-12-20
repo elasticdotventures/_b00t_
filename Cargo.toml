@@ -50,6 +50,8 @@ members = [
     "b00t-forge-kv",
     "b00t-c0re-identity",
     "b00t-c0re-ledgrrr",
+    # node-local agent chat/log/lease conventions — docs/NODE-COMMS-CONVENTION.md
+    "b00t-node",
 ]
 exclude = ["vendor/embed-anything-b00t",
     "vendor/rust-docs-mcp-b00t",

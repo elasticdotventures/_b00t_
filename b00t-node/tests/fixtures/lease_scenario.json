@@ -1,0 +1,14 @@
+{
+  "budget": {"mem_mb": 8192, "cpu_milli": 4000},
+  "steps": [
+    {"op": "request", "nick": "alpha", "mem_mb": 4096, "cpu_milli": 2000, "ttl_s": 60, "expect": "grant", "id": "alpha-1"},
+    {"op": "request", "nick": "beta",  "mem_mb": 4096, "cpu_milli": 2000, "ttl_s": 600, "expect": "grant", "id": "beta-2"},
+    {"op": "request", "nick": "gamma", "mem_mb": 1,    "cpu_milli": 0,    "ttl_s": 60, "expect": "deny"},
+    {"op": "advance", "secs": 61},
+    {"op": "reap", "expect_reaped": ["alpha-1"]},
+    {"op": "request", "nick": "gamma", "mem_mb": 2048, "cpu_milli": 1000, "ttl_s": 60, "expect": "grant", "id": "gamma-3"},
+    {"op": "release", "id": "beta-2", "expect": "ok"},
+    {"op": "release", "id": "beta-2", "expect": "unknown"},
+    {"op": "free", "expect": [6144, 3000]}
+  ]
+}
