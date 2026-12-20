@@ -101,7 +101,7 @@ unlocks = [
 # takes it through a different request field. GBNF only works on llama.cpp.
 #
 #   llama-server : "json_schema": {...}          (also "grammar": "<gbnf>")
-#   vLLM         : "guided_json": {...}          (vLLM extension field)
+#   vLLM         : "structured_outputs": {"json": {...}}  (guided_json REMOVED in vLLM v0.12)
 #   OpenAI-compat: "response_format": {"type": "json_schema",
 #                    "json_schema": {"name": "...", "schema": {...}, "strict": true}}
 #                  (newest vLLM + llama-server accept this too — prefer it,
@@ -154,7 +154,7 @@ steps = [
 description = "Same schema on vLLM and llama-server via dialect mapping"
 steps = [
     "Prefer OpenAI response_format json_schema (both backends, recent versions)",
-    "Fallbacks: llama-server \"json_schema\" / \"grammar\"; vLLM \"guided_json\"",
+    "Fallbacks: llama-server \"json_schema\" / \"grammar\"; vLLM \"structured_outputs\": {\"json\": ...} (guided_json removed in v0.12)",
     "b00t-mcp schema_constraint.rs holds the mapping — extend Backend enum there",
     "Verify per-backend with a smoke: malformed-by-schema prompt must be impossible",
 ]

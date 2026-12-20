@@ -164,7 +164,7 @@ echo '(assert (and (> x 0) (< x 0)))(check-sat)' | z3 -smt2 -in   # → unsat
 
 - **Decode-time constraints**: GBNF grammars (`_b00t_/b00t-verify.gbnf`) force claim-shaped
   output through a verify call; JSON-Schema constraints derive from the consuming Rust type
-  (`schemars`) and stamp per-backend dialects (vLLM `guided_json`, llama-server
+  (`schemars`) and stamp per-backend dialects (vLLM `structured_outputs`, llama-server
   `json_schema`, OpenAI `response_format`) via one abstraction.
 - **Runtime verification**: the `verify` MCP tool routes SMT2 through Z3 (~50ms round-trip);
   b00t-mcp's LLM proxy executes model-emitted verify tool-calls and **audits** grammar-shaped
