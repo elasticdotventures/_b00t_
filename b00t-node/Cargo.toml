@@ -1,0 +1,25 @@
+[package]
+name = "b00t-node"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "b00t node-local agent conventions: IRC-style chat lines, JSONL logs, CPU/memory leases"
+
+# 🤓 deliberately tiny dep graph: this is the convention/reference crate. NATS
+# transport lives in b00t-chat (mesh); here we only compute subjects and shell
+# out to the `nats` CLI when asked, so the crate builds in seconds on any node.
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+clap = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "b00t-node"
+path = "src/main.rs"

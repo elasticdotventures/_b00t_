@@ -64,6 +64,8 @@ mod b00t-embed '_b00t_/justfile-b00t-embed.just'
 mod autolearn '_b00t_/justfile-autolearn.just'
 mod ralph '_b00t_/justfile-ralph.just'
 mod dstack-sdd '_b00t_/justfile-dstack-sdd.just'
+# 🗣️ node-local agent chat (IRC-over-NATS/JSONL), logs, CPU/mem leases — docs/NODE-COMMS-CONVENTION.md
+mod node-comms '_b00t_/node-comms.just'
 # 🥧 pi coding agent ⇄ b00t-mcp integration (canonical command surface for pi.agent datum)
 mod pi-agent '_b00t_/pi-agent.just'
 

@@ -2000,6 +2000,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "b00t-node"
+version = "0.10.6"
+dependencies = [
+ "chrono",
+ "clap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "b00t-pipeline-types"
 version = "0.10.6"
 dependencies = [
