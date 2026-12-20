@@ -2172,6 +2172,17 @@ fn resolve_datum_dir(fallback_path: &str, explicit: bool) -> String {
     fallback_path.to_string()
 }
 
+/// A reader such as head(1) can finish before the CLI. Stop producing
+/// additional sections on EPIPE, and surface every other error as usual.
+fn finish_whoami(error: anyhow::Error) {
+    if !error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe)
+    {
+        die(exit_code::ERROR, error);
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let raw_args: Vec<String> = std::env::args().collect();
@@ -2621,7 +2632,9 @@ async fn main() {
                         if *dashboard {
                             output["dashboard"] = serde_json::json!(whoami::build_dashboard());
                         }
-                        println!("{}", serde_json::to_string_pretty(&output).unwrap());
+                        if let Err(e) = writeln!(std::io::stdout(), "{output:#}") {
+                            return finish_whoami(e.into());
+                        }
                     }
                     Err(e) => die(
                         exit_code::ERROR,
@@ -2631,20 +2644,20 @@ async fn main() {
             } else if let Err(e) =
                 whoami::whoami(&cli.path, role.clone(), *with_skills, skills.clone(), *full)
             {
-                eprintln!("Error: {}", e);
-                std::process::exit(1);
+                return finish_whoami(e);
             }
 
             // --dashboard flag: show layered system dashboard
             if !*json && *dashboard {
-                whoami::print_dashboard();
+                if let Err(e) = whoami::write_dashboard(std::io::stdout()) {
+                    return finish_whoami(e.into());
+                }
             }
             // --capabilities flag: show agent capabilities for the specified --agent/--role
             if !*json && *capabilities {
                 let filter = role.as_deref().map(|r| format!("agent/{}", r));
                 if let Err(e) = whoami::discover_capabilities_at(&cli.path, filter.as_deref()) {
-                    eprintln!("Error: {}", e);
-                    std::process::exit(1);
+                    return finish_whoami(e);
                 }
             }
         }
