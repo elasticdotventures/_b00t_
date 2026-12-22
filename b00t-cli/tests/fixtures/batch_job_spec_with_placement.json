@@ -1,0 +1,11 @@
+{
+  "image": "test:latest",
+  "config_path": "/tmp/config.json",
+  "env": {},
+  "flavor": "cpu",
+  "timeout_hours": 1.0,
+  "dependencies": ["s3://datasets/images"],
+  "interruptible": true,
+  "backend_hint": "aws",
+  "region_hint": "us-east-1"
+}

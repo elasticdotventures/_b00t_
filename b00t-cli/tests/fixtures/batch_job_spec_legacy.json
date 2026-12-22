@@ -1,0 +1,7 @@
+{
+  "image": "test:latest",
+  "config_path": "/tmp/config.json",
+  "env": {},
+  "flavor": "cpu",
+  "timeout_hours": 1.0
+}

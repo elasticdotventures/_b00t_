@@ -116,18 +116,15 @@ pub struct BatchJobSpec {
     /// is a path relative to CWD.
     #[serde(default)]
     pub inputs: Vec<String>,
-    /// Dataset/resource URIs this job needs — consumed by placement.rs to pick
-    /// a backend_hint/region_hint with matching data residency. Deliberately a
-    /// plain string list (see the design doc's forward-compatibility note —
-    /// not a generic typed Dependency<C: Constraint>; that belongs in the
-    /// deferred ufo-types DAG work).
+    /// Dataset/resource URIs reserved for a future placement resolver.
+    /// Providers currently ignore this field.
     #[serde(default)]
     pub dependencies: Vec<String>,
     /// Hint that this job tolerates spot/preemptible compute.
     #[serde(default)]
     pub interruptible: bool,
-    /// Resolved by placement.rs; None means "let dstack pick from whatever
-    /// backends the operator's config.yml has configured" (today's behavior).
+    /// Optional placement hint reserved for a future resolver. Providers
+    /// currently ignore it; None preserves dstack's current backend choice.
     #[serde(default)]
     pub backend_hint: Option<String>,
     #[serde(default)]
@@ -2230,24 +2227,29 @@ mod batch_job_tests {
 
     #[test]
     fn batch_job_spec_new_fields_default_to_empty_and_false() {
-        let spec = BatchJobSpec {
-            image: "test:latest".into(),
-            config_path: "/tmp/config.json".into(),
-            env: Default::default(),
-            flavor: "cpu".into(),
-            timeout_hours: 1.0,
-            gpu_count: 1,
-            volumes: vec![],
-            inputs: vec![],
-            dependencies: vec![],
-            interruptible: false,
-            backend_hint: None,
-            region_hint: None,
-        };
+        let legacy = include_str!("../../tests/fixtures/batch_job_spec_legacy.json");
+        let spec: BatchJobSpec = serde_json::from_str(legacy).unwrap();
         assert!(spec.dependencies.is_empty());
         assert!(!spec.interruptible);
         assert_eq!(spec.backend_hint, None);
         assert_eq!(spec.region_hint, None);
+    }
+
+    #[test]
+    fn batch_job_spec_placement_metadata_round_trips() {
+        let fixture = include_str!("../../tests/fixtures/batch_job_spec_with_placement.json");
+        let spec: BatchJobSpec = serde_json::from_str(fixture).unwrap();
+        assert_eq!(spec.dependencies, ["s3://datasets/images"]);
+        assert!(spec.interruptible);
+        assert_eq!(spec.backend_hint.as_deref(), Some("aws"));
+        assert_eq!(spec.region_hint.as_deref(), Some("us-east-1"));
+
+        let encoded = serde_json::to_string(&spec).unwrap();
+        let decoded: BatchJobSpec = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.dependencies, spec.dependencies);
+        assert_eq!(decoded.interruptible, spec.interruptible);
+        assert_eq!(decoded.backend_hint, spec.backend_hint);
+        assert_eq!(decoded.region_hint, spec.region_hint);
     }
 }
 
