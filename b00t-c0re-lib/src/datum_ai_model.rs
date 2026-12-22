@@ -204,11 +204,9 @@ pub struct ModelDatum {
     #[serde(default)]
     pub capabilities: Vec<ModelCapability>,
 
-    /// Provider-specific model identifier for litellm. `None` for models with
-    /// no litellm-compatible route -- e.g. a native CLI binary (stdin/stdout
-    /// generation, no HTTP server) rather than an OpenAI-compatible endpoint.
-    /// Such models are excluded from litellm proxy export (see
-    /// `ModelRegistry::to_litellm_yaml`) since there's no route to emit.
+    /// Provider-specific model identifier for litellm. `None` when no proxy
+    /// route has been configured, even if the model can serve HTTP directly.
+    /// Such models are excluded from litellm proxy export.
     #[serde(default)]
     pub litellm_model: Option<String>,
 
@@ -277,17 +275,16 @@ where
 }
 
 impl ModelDatum {
-    /// Generate litellm model list entry for proxy configuration.
-    ///
-    /// Callers should check `self.litellm_model.is_some()` first (or filter via
-    /// `ModelRegistry::to_litellm_yaml`, which already does) -- a model with no
-    /// litellm route still produces an entry here, just with an empty `model`
-    /// string, since this method has no way to signal "skip me" on its own.
-    pub fn to_litellm_config(&self, model_name: &str) -> serde_json::Value {
+    /// Generate a litellm model list entry when a non-empty proxy route exists.
+    pub fn to_litellm_config(&self, model_name: &str) -> Option<serde_json::Value> {
+        let litellm_model = self
+            .litellm_model
+            .as_ref()
+            .filter(|model| !model.trim().is_empty())?;
         let mut config = serde_json::json!({
             "model_name": model_name,
             "litellm_params": {
-                "model": self.litellm_model.clone().unwrap_or_default(),
+                "model": litellm_model,
             }
         });
 
@@ -350,7 +347,7 @@ impl ModelDatum {
             config["model_info"] = serde_json::json!(model_info);
         }
 
-        config
+        Some(config)
     }
 
     /// Check if model has specific capability
@@ -440,15 +437,12 @@ impl ModelRegistry {
             "model_list": []
         });
 
-        // Generate model list from enabled models that actually have a litellm
-        // route -- a model with `litellm_model: None` (e.g. a native CLI binary
-        // with no HTTP server) has nothing to proxy, so it's excluded here
-        // rather than emitted as a broken entry with an empty `model` string.
+        // Only configured, non-empty routes can be exported to the proxy.
         let model_list: Vec<serde_json::Value> = self
             .models
             .iter()
-            .filter(|(_, datum)| datum.enabled && datum.litellm_model.is_some())
-            .map(|(name, datum)| datum.to_litellm_config(name))
+            .filter(|(_, datum)| datum.enabled)
+            .filter_map(|(name, datum)| datum.to_litellm_config(name))
             .collect();
 
         config["model_list"] = serde_json::json!(model_list);
@@ -541,7 +535,10 @@ mod tests {
             rpm_limit: Some(60),
             context_window: Some(128000),
             enabled: true,
-            access_groups: vec![], architecture: None, huggingface_id: None, aliases: vec![],
+            access_groups: vec![],
+            architecture: None,
+            huggingface_id: None,
+            aliases: vec![],
         };
 
         assert!(datum.has_capability(&ModelCapability::Vision));
@@ -568,10 +565,13 @@ mod tests {
             rpm_limit: Some(60),
             context_window: Some(200000),
             enabled: true,
-            access_groups: vec!["beta-models".to_string()], architecture: None, huggingface_id: None, aliases: vec![],
+            access_groups: vec!["beta-models".to_string()],
+            architecture: None,
+            huggingface_id: None,
+            aliases: vec![],
         };
 
-        let config = datum.to_litellm_config("claude-3-5-sonnet");
+        let config = datum.to_litellm_config("claude-3-5-sonnet").unwrap();
         assert_eq!(config["model_name"], "claude-3-5-sonnet");
         assert_eq!(
             config["litellm_params"]["model"],
@@ -583,6 +583,17 @@ mod tests {
         );
         assert_eq!(config["litellm_params"]["max_tokens"], 4096);
         assert_eq!(config["litellm_params"]["rpm"], 60);
+
+        let mut no_route = datum.clone();
+        no_route.litellm_model = None;
+        assert!(no_route.to_litellm_config("cli-only").is_none());
+
+        no_route.litellm_model = Some("  ".to_string());
+        assert!(no_route.to_litellm_config("blank-route").is_none());
+
+        let mut registry = ModelRegistry::new();
+        registry.add_model("blank-route".to_string(), no_route);
+        assert!(!registry.to_litellm_yaml().unwrap().contains("blank-route"));
     }
 
     #[test]
@@ -608,7 +619,10 @@ mod tests {
             rpm_limit: None,
             context_window: Some(4096),
             enabled: true,
-            access_groups: vec![], architecture: None, huggingface_id: None, aliases: vec![],
+            access_groups: vec![],
+            architecture: None,
+            huggingface_id: None,
+            aliases: vec![],
         };
 
         registry.add_model("gpt-3.5-turbo".to_string(), datum);
@@ -637,7 +651,10 @@ mod tests {
             rpm_limit: Some(600),
             context_window: Some(8192),
             enabled: true,
-            access_groups: vec!["public".to_string()], architecture: None, huggingface_id: None, aliases: vec![],
+            access_groups: vec!["public".to_string()],
+            architecture: None,
+            huggingface_id: None,
+            aliases: vec![],
         };
 
         // Serialize to TOML
