@@ -107,6 +107,8 @@ struct Shared {
 /// Each agent opens its own connection, advertises `caps` under a unique node id
 /// (`<node_prefix>-<i>`), then races over **every** submission in the workload.
 /// Because `claim` is atomic, each fingerprint is won at most once network-wide.
+///
+/// Thin wrapper over [`run_race_with`] for the SQLite-broker transport.
 pub fn run_race(
     workload: &Workload,
     server: &str,
@@ -115,21 +117,58 @@ pub fn run_race(
     agents: usize,
     ttl_seconds: i64,
 ) -> Result<RaceReport> {
+    let server = server.to_string();
+    run_race_with(
+        workload,
+        "",
+        node_prefix,
+        caps,
+        agents,
+        ttl_seconds,
+        move |_| BoardClient::connect(&server),
+    )
+}
+
+/// Backend-agnostic race driver — the Rung 4 bake-off runs the *same* workload
+/// through this function with different [`WorkBoard`] backends (NRtW).
+///
+/// `factory(i)` builds the board instance for agent `i` (each agent gets its own
+/// connection/runtime). `ns` namespaces every claim fingerprint so repeated runs
+/// against a *persistent* backend (Redis/NATS containers survive across runs)
+/// start from clean state; pass `""` for an ephemeral board.
+pub fn run_race_with<B, F>(
+    workload: &Workload,
+    ns: &str,
+    node_prefix: &str,
+    caps: Vec<String>,
+    agents: usize,
+    ttl_seconds: i64,
+    factory: F,
+) -> Result<RaceReport>
+where
+    B: WorkBoard,
+    F: Fn(usize) -> Result<B> + Send + Sync + 'static,
+{
     let shared = Arc::new(Mutex::new(Shared::default()));
     let wins = Arc::new(AtomicUsize::new(0));
     let skipped = Arc::new(AtomicUsize::new(0));
     let misroutes = Arc::new(AtomicUsize::new(0));
 
     let start = Instant::now();
+    // Arc so each spawned thread can own a handle to the factory (spawn requires
+    // 'static; a borrowed local would not qualify).
+    let factory = Arc::new(factory);
     let mut handles = Vec::with_capacity(agents);
     for i in 0..agents {
         let shared = Arc::clone(&shared);
         let wins = Arc::clone(&wins);
         let skipped = Arc::clone(&skipped);
         let misroutes = Arc::clone(&misroutes);
+        let factory = Arc::clone(&factory);
         let node = format!("{node_prefix}-{i}");
-        let server = server.to_string();
         let caps = caps.clone();
+        // Owned per thread: the closure must be 'static, and `ns` is borrowed.
+        let ns = ns.to_string();
         // Each agent gets its own clone of the submission fingerprints.
         let submissions: Vec<(String, Vec<String>)> = workload
             .submissions
@@ -138,17 +177,24 @@ pub fn run_race(
             .collect();
 
         let handle = std::thread::spawn(move || -> Result<()> {
-            let client = BoardClient::connect(&server)?;
-            client.advertise(&NodeInfo { id: node.clone(), caps: caps.clone() })?;
+            let board = factory(i)?;
+            board.advertise(&NodeInfo { id: node.clone(), caps: caps.clone() })?;
             for (fp, required) in &submissions {
+                // Namespace the claim key so persistent backends start clean.
+                // (`/` separator: valid in NATS KV keys, inert elsewhere.)
+                let key = if ns.is_empty() {
+                    fp.clone()
+                } else {
+                    format!("{ns}/{fp}")
+                };
                 let t0 = Instant::now();
-                let outcome = client.claim(fp, &node, ttl_seconds)?;
+                let outcome = board.claim(&key, &node, ttl_seconds)?;
                 let rtt = t0.elapsed().as_secs_f64() * 1000.0;
                 let won = matches!(outcome, ClaimResult::Winner);
                 if won {
                     // Complete the claim (network I/O) *before* taking the shared
                     // lock, so a slow release never serialises the other agents.
-                    client.release(fp, &node, true)?;
+                    board.release(&key, &node, true)?;
                 }
                 let mut s = shared.lock().unwrap_or_else(|p| p.into_inner());
                 s.rtts.push(rtt);
@@ -156,7 +202,7 @@ pub fn run_race(
                     wins.fetch_add(1, Ordering::Relaxed);
                     // Only a *winner* executed the work. Counting attempts here
                     // would inflate `duplicates` with every losing claim.
-                    *s.executed.entry(fp.clone()).or_default() += 1;
+                    *s.executed.entry(key.clone()).or_default() += 1;
                     let can_serve = required.iter().all(|c| caps.iter().any(|cc| cc == c));
                     if !can_serve {
                         misroutes.fetch_add(1, Ordering::Relaxed);
@@ -170,15 +216,11 @@ pub fn run_race(
         handles.push(handle);
     }
 
-    let mut agent_errors = 0;
     for h in handles {
         match h.join() {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                eprintln!("race agent error: {e}");
-                agent_errors += 1;
-            }
-            Err(_) => agent_errors += 1,
+            Ok(Err(e)) => eprintln!("race agent error: {e}"),
+            Err(e) => eprintln!("race agent panicked: {e:?}"),
         }
     }
     let elapsed = start.elapsed();

@@ -15,6 +15,14 @@ sha2 = { workspace = true }
 rusqlite = { version = "0.32", features = ["bundled"] }
 clap = { workspace = true }
 chrono = { workspace = true }
+tokio = { workspace = true }
+# Rung 4 bake-off: NATS JetStream KV backend. tokio is already a workspace dep;
+# async-nats drives it. ring is the TLS backend the crate requires to compile
+# even for plain nats:// (unused at runtime — we speak plaintext on the tailnet).
+async-nats = { version = "0.45", default-features = false, features = ["ring"] }
+# KV values are bytes::Bytes; keys() is a stream → need TryStreamExt to collect.
+bytes = "1"
+futures-util = "0.3"
 
 # 🤓 No dev-dependencies: the eval is hermetic + deterministic (seeded workload),
 #    so a plain `cargo test -p b00t-workboard` proves Rungs 0-2 with zero flake.

@@ -20,8 +20,10 @@
 pub mod board;
 pub mod client;
 pub mod metrics;
+pub mod nats;
 pub mod protocol;
 pub mod race;
+pub mod redis;
 pub mod server;
 pub mod sim;
 pub mod workgen;
@@ -29,7 +31,9 @@ pub mod workgen;
 pub use board::{Board, ClaimResult, NodeInfo, TaskSpec};
 pub use client::BoardClient;
 pub use metrics::RunMetrics;
-pub use race::{RaceReport, run_race};
+pub use nats::NatsWorkBoard;
+pub use race::{RaceReport, run_race, run_race_with};
+pub use redis::RedisWorkBoard;
 pub use workgen::Workload;
 
 /// The transport-agnostic primitive surface (COORDINATION-EVAL-PLAN.md §1).

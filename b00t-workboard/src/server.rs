@@ -155,7 +155,7 @@ mod tests {
         let _server_handle = server.spawn().unwrap();
 
         // Client: one connection, a few requests.
-        let mut stream = TcpStream::connect(addr).unwrap();
+        let stream = TcpStream::connect(addr).unwrap();
         stream.set_nodelay(true).unwrap();
         let mut writer = BufWriter::new(stream.try_clone().unwrap());
         let mut reader = BufReader::new(stream);
