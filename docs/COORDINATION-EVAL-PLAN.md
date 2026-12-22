@@ -160,6 +160,11 @@ These remain **candidate spikes**. The *concepts* we keep (claim/lease dedup, ca
 registry, heartbeat/liveness, task assignment) are implementation-agnostic; the *implementations*
 are decided by Rung 4's eval. Prior integration docs are reference material, not baselines.
 
+**Update 2026-12-22**: the *A2A SDK* is off this list — adopted as the standard wire layer
+for agent-to-agent coordination (see §8). Its b00t-specific value (claim/dedup, capability
+routing, gossip membership) was already proven in Rungs 0-4 and now rides on top of the
+standard protocol as extensions, not replacements.
+
 ---
 
 ## §6 First concrete spike — the seed (get a working system first)
@@ -192,5 +197,50 @@ external deps, and every later rung is an A/B against it.
 5. Transport bake-off → **Rung 4** (pick transport by evidence). ✅ 2026-12-22
    (§4.1: SQLite broker wins on measured latency at equal correctness — ship it and stop)
 6. Only then: org structure → **Rung 5** (kept iff it beats flat).
+7. A2A protocol convergence → **§8** (standard wire + salvaged extensions,
+   b00t-specific value as extensions on top). ✅ 2026-12-22.
 
 Each step ships only on a `PASS` eval; each kill criterion deletes the addition.
+
+---
+
+## §8 A2A protocol convergence — standard wire + b00t extensions (2026-12-22) ✅
+
+**Decision**: agent-to-agent coordination converges on the **standard A2A v1
+protocol** (official Rust SDK: `a2a-lf` 0.4.4 / `a2a-client-lf` 0.3.1 /
+`a2a-server-lf` 0.6.1) as the conversation layer. Everything b00t-specific
+becomes an **extension on top** — this retires the §5 candidate-spike status
+of the "A2A SDK" and supersedes `b00t-c0re-a2a`'s hand-rolled wire (custom
+`Task`, `POST /task`, `/.well-known/agent-cards` — not interoperable with
+any external A2A agent).
+
+**Salvage map** (proven Rung 0-4 value, re-expressed on the standard):
+
+| Salvaged from | Now | Gate |
+|---|---|---|
+| `b00t-lib-chat` `GossipTable` | `b00t-a2a/src/gossip.rs` — `MemberAd` carries AgentCard URLs | G3 ×4 ✅ |
+| `b00t-workboard` claim/dedup | `b00t-a2a/src/dedup.rs` — executor gate over task fingerprints | G4 ×2 + G2b ✅ |
+| `b00t-c0re-a2a` hive concepts | `capabilities.extensions` (standard extension point) | G1 ✅ |
+
+**Evidence** (all 2026-12-22, fung1):
+
+- Hermetic: **9/9 gates green** (`cargo test -p b00t-a2a`) — G1 card
+  conformance, G2 lifecycle round-trip (card resolve → `message/send` →
+  `Completed` + artifact), G2b claim-release-on-completion, G3 gossip
+  convergence (3 nodes, bounded hop budget, ghost exclusion), G4 dedup
+  (identical task ⇒ exactly one winner; fingerprint order-insensitive).
+- Real-process (G5): server + client **OS processes over HTTP** — raw card
+  fetch; hand-rolled JSON-RPC 2.0 round-trip (no SDK, `A2A-Version: 1.0`
+  header); SDK-client round-trip **86 ms**; identical task from a second
+  process → `dedup: ... (AlreadyCompleted)`, **90 ms**, zero duplicate work.
+- Cross-node: **sm3lly → fung1 tailnet** (100.88.206.37 → 100.65.187.40:7879)
+  card fetch + raw JSON-RPC `SendMessage` → `TASK_STATE_COMPLETED` +
+  artifact. Two real machines, standard wire, no client SDK, no deployment.
+
+**Ghost problem structurally dead**: discovery = fetch the AgentCard from the
+gossiped URL; the agent is the source of truth; a failed card fetch is an
+observable ghost at discovery time, not a stale registry row. (The 44-agent
+TOML-ghost probe of 2026-12-22 cannot recur in this model.)
+
+Design + full detail: `docs/B00T-A2A-DESIGN.md` · crate: `b00t-a2a/` ·
+run/raw-wire examples: `b00t-a2a/README.md`.
