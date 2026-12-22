@@ -29,6 +29,12 @@ fi
 
 export PATH="$HOME/.cargo/bin:$PATH"
 
+init_cargo_path_submodules() {
+  git submodule update --init --depth 1 \
+    vendor/runpod-sdk vendor/embed-anything-b00t vendor/b00tyverse
+  git -C vendor/b00tyverse submodule update --init --depth 1 ledgrrr
+}
+
 # Capture the remote's current tip for this ref (incremental-push base) and
 # block force-delete of main.
 REMOTE_TIP=""
@@ -77,7 +83,7 @@ done <<< "$CHANGED"
 
 if [ "$CONSERVATIVE" -eq 1 ]; then
   echo "[pre-push] dependency/toolchain/config change — running full b00t-cli gate"
-  git submodule update --init vendor/ledgrrr vendor/runpod-sdk vendor/embed-anything-b00t 2>/dev/null || true
+  init_cargo_path_submodules
   if ! cargo test -p b00t-cli --lib --quiet 2>&1; then
     echo "🚫 pre-push: tests failed — push blocked" >&2
     exit 1
@@ -89,7 +95,7 @@ fi
 # Precise selection via cargo metadata reverse-dependant closure.
 if ! command -v jq >/dev/null 2>&1; then
   echo "[pre-push] jq not found — falling back to full b00t-cli gate"
-  git submodule update --init vendor/ledgrrr vendor/runpod-sdk vendor/embed-anything-b00t 2>/dev/null || true
+  init_cargo_path_submodules
   if ! cargo test -p b00t-cli --lib --quiet 2>&1; then
     echo "🚫 pre-push: tests failed — push blocked" >&2
     exit 1
@@ -98,6 +104,7 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
+init_cargo_path_submodules
 META=$(cargo metadata --format-version 1 --no-deps --quiet)
 # Reverse-dependency map: dep package name -> [dependent package names].
 REV=$(jq -c 'reduce .packages[] as $p ({}; reduce ($p.dependencies // [])[] as $d (.; .[$d.name] += [$p.name]))' <<<"$META")
@@ -149,11 +156,6 @@ if [ "${#SELECTED[@]}" -eq 0 ]; then
 fi
 
 echo "[pre-push] selected packages (changed ∪ reverse dependants): ${SELECTED[*]}"
-# b00t-cli tests may need the ledgrrr submodule.
-for p in "${SELECTED[@]}"; do
-  [ "$p" = "b00t-cli" ] && { git submodule update --init vendor/ledgrrr vendor/runpod-sdk vendor/embed-anything-b00t 2>/dev/null || true; break; }
-done
-
 # `--lib` errors ("no library targets found") on any selected package that is
 # bin-only (e.g. b00t-azure-cp), even when other selected packages do have a
 # lib target — cargo validates the requested target-kind per -p, not just

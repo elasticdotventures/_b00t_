@@ -1,12 +1,14 @@
 ---
 Fresh git worktrees do NOT have submodules initialized. 3 crates require submodule
-path-dependencies to resolve for cargo check/test: vendor/ledgrrr (b00t-reflect-types),
-vendor/runpod-sdk, and vendor/embed-anything-b00t. Any fresh worktree hits 'failed to
-load manifest ... No such file or directory' on first cargo invocation.
+path-dependencies to resolve for cargo check/test: vendor/b00tyverse/ledgrrr
+(b00t-reflect-types), vendor/runpod-sdk, and vendor/embed-anything-b00t. Any fresh
+worktree hits 'failed to load manifest ... No such file or directory' on first
+cargo invocation.
 
 Fix: immediately after `git worktree add <path> <branch>`, run:
 ```
-git submodule update --init vendor/ledgrrr vendor/runpod-sdk vendor/embed-anything-b00t
+git submodule update --init --depth 1 vendor/b00tyverse vendor/runpod-sdk vendor/embed-anything-b00t
+git -C vendor/b00tyverse submodule update --init --depth 1 ledgrrr
 ```
 before any cargo command. Do NOT `--recursive` — that pulls the full nested submodule
 history of every vendored fork (~16GB observed in one session), nearly all of it unused
