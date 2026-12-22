@@ -20,8 +20,7 @@ use b00t_node::{Budget, Channel, Command, Line, Nick, NodeHome, NodeName};
 use chrono::Utc;
 use clap::{Parser, Subcommand};
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::Duration;
 
 #[derive(Parser)]
@@ -212,6 +211,31 @@ fn grant_body(id: &str, mem_mb: u64, cpu_milli: u64, purpose: &str) -> String {
         .to_string()
 }
 
+// The sender lives inside the scope running the command. Dropping it wakes
+// this thread immediately on exit, including early returns during setup.
+fn renew_until_done(
+    timer: mpsc::Receiver<()>,
+    home: &NodeHome,
+    budget: Budget,
+    id: &str,
+    ttl_s: i64,
+) {
+    let (json, lock) = (home.leases_json(), home.leases_lock());
+    // Match Ledger::request's minimum and divide the duration, not whole
+    // seconds. A one-second lease needs its first renewal after 500 ms.
+    let half = Duration::from_secs(ttl_s.max(1) as u64) / 2;
+    while let Err(mpsc::RecvTimeoutError::Timeout) = timer.recv_timeout(half) {
+        match with_ledger(&json, &lock, budget, |l| l.renew(id, ttl_s, Utc::now())) {
+            Ok((Ok(_), _)) => {}
+            Ok((Err(e), _)) => {
+                eprintln!("b00t-node: WARN reservation lost during run: {e}");
+                break;
+            }
+            Err(e) => eprintln!("b00t-node: WARN could not renew {id}: {e}"),
+        }
+    }
+}
+
 fn run(cli: Cli) -> anyhow_lite::Result<ExitCode> {
     let nick = match cli.nick {
         Some(n) => Nick::parse(&n)?,
@@ -348,62 +372,59 @@ fn run(cli: Cli) -> anyhow_lite::Result<ExitCode> {
                     return Ok(ExitCode::from(75));
                 }
             };
-            let (os, degraded) = effective_os();
-            if let Some(why) = degraded {
+            // Start renewal before probing the OS or waiting for log I/O.
+            let result = std::thread::scope(|scope| -> anyhow_lite::Result<i32> {
+                let (_stop, timer) = mpsc::channel();
+                let (home, id) = (&ctx.home, &lease.id);
+                scope.spawn(move || renew_until_done(timer, home, budget, id, ttl_s));
+
+                let (os, degraded) = effective_os();
+                if let Some(why) = degraded {
+                    ctx.emit(
+                        Command::Notice,
+                        ch(CH_LOG)?,
+                        &format!("WARN lease {}: {why}", lease.id),
+                        false,
+                        &[],
+                    )?;
+                }
+                let argv = enforce_argv(os, &lease, &cmd);
+                let body = grant_body(&lease.id, mem_mb, cpu_milli, &lease.purpose);
                 ctx.emit(
                     Command::Notice,
-                    ch(CH_LOG)?,
-                    &format!("WARN lease {}: {why}", lease.id),
+                    res.clone(),
+                    &body,
                     false,
-                    &[],
+                    &[("argv", argv.clone().into())],
                 )?;
-            }
-            let argv = enforce_argv(os, &lease, &cmd);
-            let body = grant_body(&lease.id, mem_mb, cpu_milli, &lease.purpose);
-            ctx.emit(
-                Command::Notice,
-                res.clone(),
-                &body,
-                false,
-                &[("argv", argv.clone().into())],
-            )?;
 
-            let code = if dry_run {
-                println!("{}", argv.join(" "));
-                0
-            } else {
-                let mut child = std::process::Command::new(&argv[0])
+                if dry_run {
+                    println!("{}", argv.join(" "));
+                    return Ok(0);
+                }
+                let status = std::process::Command::new(&argv[0])
                     .args(&argv[1..])
-                    .spawn()?;
-                // renew at ttl/2 so a long job is never reaped mid-run (spec §5.2)
-                let done = Arc::new(AtomicBool::new(false));
-                let renewer = {
-                    let (done, lj, ll, id) =
-                        (done.clone(), lj.clone(), ll.clone(), lease.id.clone());
-                    let half = Duration::from_secs((ttl_s.max(2) / 2) as u64);
-                    std::thread::spawn(move || {
-                        let tick = Duration::from_millis(200);
-                        let mut waited = Duration::ZERO;
-                        while !done.load(Ordering::Relaxed) {
-                            std::thread::sleep(tick);
-                            waited += tick;
-                            if waited >= half {
-                                waited = Duration::ZERO;
-                                let _ = with_ledger(&lj, &ll, budget, |l| {
-                                    l.renew(&id, ttl_s, Utc::now())
-                                });
-                            }
-                        }
-                    })
+                    .status()?;
+                Ok(status_code(status))
+            });
+
+            // The renewer has joined. Release even when setup or spawn failed.
+            let finish = |code: i32| -> anyhow_lite::Result<()> {
+                let (released, _) = with_ledger(&lj, &ll, budget, |l| l.release(&lease.id))?;
+                let body = match released {
+                    Ok(_) => format!("RELEASE {} exit={code}", lease.id),
+                    Err(e) => format!("WARN run ended without a reservation: {e} exit={code}"),
                 };
-                let st = child.wait()?;
-                done.store(true, Ordering::Relaxed);
-                let _ = renewer.join();
-                status_code(st)
+                ctx.emit(Command::Notice, res, &body, false, &[("exit", code.into())])
             };
-            let _ = with_ledger(&lj, &ll, budget, |l| l.release(&lease.id))?;
-            let body = format!("RELEASE {} exit={code}", lease.id);
-            ctx.emit(Command::Notice, res, &body, false, &[("exit", code.into())])?;
+            let cleanup = finish(result.as_ref().copied().unwrap_or(1));
+            let code = match (result, cleanup) {
+                (Ok(code), Ok(())) => code,
+                (Err(run), Err(cleanup)) => {
+                    return Err(format!("{run} (cleanup also failed: {cleanup})").into());
+                }
+                (Err(e), _) | (_, Err(e)) => return Err(e),
+            };
             return Ok(ExitCode::from(code.clamp(0, 255) as u8));
         }
         Cmd::Prune { keep_days } => {
