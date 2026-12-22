@@ -52,6 +52,10 @@ members = [
     "b00t-c0re-ledgrrr",
     # node-local agent chat/log/lease conventions — docs/NODE-COMMS-CONVENTION.md
     "b00t-node",
+    # Coordination stack: eval-gated workboard (SQLite broker) + A2A v1 agent
+    # (standard wire + hive extensions). See docs/COORDINATION-EVAL-PLAN.md §8.
+    "b00t-workboard",
+    "b00t-a2a",
 ]
 exclude = ["vendor/embed-anything-b00t",
     "vendor/rust-docs-mcp-b00t",
