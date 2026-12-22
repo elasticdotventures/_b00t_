@@ -242,5 +242,16 @@ gossiped URL; the agent is the source of truth; a failed card fetch is an
 observable ghost at discovery time, not a stale registry row. (The 44-agent
 TOML-ghost probe of 2026-12-22 cannot recur in this model.)
 
+**Discovery loop addendum (2026-12-22)**: the membership extension now
+*runs* end-to-end — `serve --advertise` publishes on a zero-dep gossip ad
+board (`AdBoard` trait seam; `FileBoard` v1 — no redis crate exists in the
+workspace, verified by grep), `discover` polls + verifies every AgentCard
+through the standard resolver (LIVE / GHOST+reason; exit 1 when no live
+peers), and `ask` consumes the discovered URL. Real-process transcript:
+LIVE disc-a (card-verified, skills echoed) → ask via the discovered URL →
+`Completed` + artifact; killed servers flip their ads to GHOST; empty
+board exits 1. Gates: **11/11** (G6 ×2: board round-trip/seq-bump/
+malformed-ignored; live/ghost/stale classification).
+
 Design + full detail: `docs/B00T-A2A-DESIGN.md` · crate: `b00t-a2a/` ·
 run/raw-wire examples: `b00t-a2a/README.md`.

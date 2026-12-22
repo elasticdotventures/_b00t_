@@ -366,3 +366,130 @@ async fn g2b_dedup_gate_releases_claim_on_completion() {
         "completed work must read AlreadyCompleted, not an in-flight lease"
     );
 }
+
+// ─────────────── G6: discovery loop (board + standard verification) ───────────────
+
+fn tmp_board_dir(tag: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "b00t-a2a-g6-{tag}-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::SeqCst)
+    ));
+    std::fs::create_dir_all(&dir).expect("create board dir");
+    dir
+}
+
+#[test]
+fn g6_file_board_round_trip_and_seq_bump() {
+    use b00t_a2a::discover::AdBoard as _;
+    let dir = tmp_board_dir("roundtrip");
+    let board = b00t_a2a::discover::FileBoard::new(&dir);
+    let skills = vec!["echo".to_string()];
+    b00t_a2a::discover::publish_self(&board, "node-a", "specialist", &skills, "http://a:7878", Duration::from_secs(3600))
+        .expect("publish");
+    // Re-publish bumps seq (monotonic per agent ⇒ consumers' dedup stays meaningful).
+    b00t_a2a::discover::publish_self(&board, "node-a", "specialist", &skills, "http://a:7878", Duration::from_secs(3600))
+        .expect("republish");
+
+    let frames = board.poll().expect("poll");
+    assert_eq!(frames.len(), 1, "one file per agent");
+    assert_eq!(frames[0].ad.agent_id, "node-a");
+    assert_eq!(frames[0].ad.card_url, "http://a:7878");
+    assert_eq!(frames[0].ad.skills, skills);
+    assert_eq!(frames[0].seq, 2, "re-publish bumps seq");
+
+    // Malformed entries are ignored, not fatal.
+    std::fs::write(dir.join("broken.json"), "{not json").expect("write garbage");
+    let frames = board.poll().expect("poll after garbage");
+    assert_eq!(frames.len(), 1, "malformed ad skipped");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn g6_discover_classifies_live_ghost_and_stale() {
+    use b00t_a2a::discover::AdBoard as _;
+    use b00t_a2a::{executor::HiveExecutor, server};
+
+    // A real server on an ephemeral port (same pattern as G2).
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let base = format!("http://127.0.0.1:{port}");
+    let card = build_card(
+        "discover-target",
+        "g6 gate",
+        &base,
+        vec![HiveSkill {
+            id: "echo".to_string(),
+            name: "Echo".to_string(),
+            description: "echoes".to_string(),
+            tags: vec![],
+        }],
+        HiveExtras::default(),
+    );
+    let app = server::build_router(card, HiveExecutor::new("g6-node"));
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve");
+    });
+
+    let dir = tmp_board_dir("discover");
+    let board = b00t_a2a::discover::FileBoard::new(&dir);
+
+    // LIVE: real server, advertised on the board.
+    b00t_a2a::discover::publish_self(
+        &board,
+        "live-node",
+        "specialist",
+        &["echo".to_string()],
+        &base,
+        Duration::from_secs(3600),
+    )
+    .expect("publish live");
+    // GHOST: ad whose card fetch fails (port 1, nothing listening) —
+    // observable at discovery, never a silent drop.
+    let ghost = MemberAd {
+        agent_id: "ghost-node".to_string(),
+        role: "specialist".to_string(),
+        skills: vec![],
+        card_url: "http://127.0.0.1:1".to_string(),
+        last_seen: SystemTime::now(),
+        ttl: Duration::from_secs(3600),
+    };
+    board
+        .publish(&b00t_a2a::gossip::AdFrame {
+            ad: ghost,
+            seq: 1,
+            hops: 0,
+        })
+        .expect("publish ghost");
+    // STALE: expired ad, filtered by the salvaged table's TTL semantics.
+    let stale = MemberAd {
+        last_seen: SystemTime::now() - Duration::from_secs(7200),
+        ttl: Duration::from_secs(30),
+        ..ad("stale-node", "http://stale:7878")
+    };
+    board
+        .publish(&b00t_a2a::gossip::AdFrame {
+            ad: stale,
+            seq: 1,
+            hops: 0,
+        })
+        .expect("publish stale");
+
+    let peers = b00t_a2a::discover::discover(&board, 3).await.expect("discover");
+    let mut ids: Vec<&str> = peers.iter().map(|p| p.ad.agent_id.as_str()).collect();
+    ids.sort();
+    assert_eq!(ids, vec!["ghost-node", "live-node"], "live+ghost seen, stale filtered: {ids:?}");
+
+    let live = peers.iter().find(|p| p.ad.agent_id == "live-node").unwrap();
+    assert!(live.is_live(), "live peer's card verified");
+    let verified = live.card.as_ref().unwrap();
+    assert_eq!(verified.name, "discover-target");
+    assert_eq!(verified.skills.len(), 1, "card fetched through the STANDARD resolver");
+
+    let g = peers.iter().find(|p| p.ad.agent_id == "ghost-node").unwrap();
+    assert!(!g.is_live(), "ghost has no card");
+    assert!(g.error.is_some(), "ghost carries the fetch-failure reason");
+    let _ = std::fs::remove_dir_all(&dir);
+}

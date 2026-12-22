@@ -54,6 +54,17 @@ epidemic membership whose advertisement (`MemberAd`) carries the agent's
 - This kills the ghost problem structurally: a ghost is an ad whose card
   fetch fails, and card fetch failure is observable at discovery time.
 
+**Completion (2026-12-22)**: the loop now *runs*. `src/discover.rs` adds
+the transport seam — `AdBoard` (publish/poll) is the only code touching a
+wire; v1 is `FileBoard` (one `<agent_id>.json` per agent, atomic
+write-then-rename, zero deps — no redis/valkey client crate exists in this
+workspace, verified by grep). `serve --advertise <dir>` publishes on start
+and refreshes at ttl/3 (seq bump keeps consumers' dedup meaningful);
+`discover --board <dir>` polls → folds through `GossipTable` → fetches
+every card through the STANDARD resolver → reports LIVE / GHOST (with
+reason), exit 1 when no live peers. valkey (`HSET`/`HGETALL` on one hash)
+and NATS are drop-in replacements at the trait seam; no consumer changes.
+
 ### Extension 2 — claim/dedup gate (salvaged)
 
 `b00t-workboard`'s `WorkBoard` trait (SQLite, PK-atomic claims, WAL +
@@ -81,12 +92,13 @@ capability claims; hive nodes may sign cards once an identity story exists.
 b00t-a2a/
   src/lib.rs        module map + standard-type re-exports
   src/gossip.rs     MemberAd + GossipTable (salvaged port) + AdFrame
+  src/discover.rs    AdBoard seam + FileBoard + discovery loop (G6)
   src/dedup.rs      task fingerprint + ClaimGate over WorkBoard
   src/card.rs       hive AgentCard builder (name/skills/base_url → card)
   src/executor.rs   HiveExecutor: skill dispatch + dedup gate + lifecycle
   src/server.rs     serve: DefaultRequestHandler + routers (axum)
-  src/main.rs       binary: `serve` + `ask` subcommands (node leg)
-  tests/eval.rs     hermetic gates G1–G4 + G2b (G5 = real-process leg)
+  src/main.rs       binary: `serve` + `discover` + `ask` subcommands
+  tests/eval.rs     hermetic gates G1–G6 (G5 = real-process leg)
 ```
 
 Workspace wiring: member of the dotfiles workspace (same uncommitted
@@ -117,6 +129,10 @@ standalone-workspace mirror pattern (see `shinydgx:~/wb-standalone`).
   zero duplicates (workboard semantics preserved on the standard wire).
 - **G5 real-process** (node leg): two OS processes, HTTP, card fetch +
   task round-trip transcript; stretch: cross-node over tailnet.
+- **G6 discovery**: ad board round-trip (seq bump on re-publish,
+  malformed entries skipped); discovery classifies LIVE (card verified via
+  the standard resolver) / GHOST (fetch failure + reason) / stale
+  (filtered by the salvaged table's TTL).
 
 ## Open questions — resolved at compile/run time (2026-12-22)
 
@@ -155,6 +171,24 @@ standalone-workspace mirror pattern (see `shinydgx:~/wb-standalone`).
 (100.65.187.40:7879): card fetch + raw JSON-RPC `SendMessage` over the
 tailnet → `TASK_STATE_COMPLETED` + artifact `cross-node a2a probe`. Two
 real machines, standard wire, no SDK on the client, no binary deployment.
+
+**Discovery loop (G6 + real processes, 2026-12-22)** — the answer to
+"how does an agent discover or use this?":
+
+1. `serve disc-a --advertise <board>` → `advertised: disc-a @
+   http://127.0.0.1:7881 (role specialist, ttl 60s)`.
+2. `discover --board <board>` (separate process) → `LIVE disc-a` (skills
+   echo, build; card verified via the standard resolver) + `GHOST
+   ghost-b` (reason: card fetch failure at the dead advertised URL);
+   exit 0. `--json` for machine consumers.
+3. `ask <the discovered URL>` → `Completed` + artifact + `PASS: task
+   round-trip completed` — the discovered URL feeds the standard client
+   path with no extra knowledge.
+4. Failure modes are observable, never silent: kill both servers → both
+   ads flip to GHOST with fetch reasons and `discover` exits 1 (`no live
+   peers`); a fresh empty board exits 1. Hermetic suite now **11/11**
+   (G6 ×2 added: board round-trip/seq-bump/malformed-ignored;
+   live/ghost/stale classification).
 
 **Superseded**: `b00t-c0re-a2a` wire types + `http_transport` remain
 untouched (legacy consumers); the new crate is the migration target.

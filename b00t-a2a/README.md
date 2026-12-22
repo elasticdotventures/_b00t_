@@ -40,6 +40,46 @@ dedup gate is optional. An identical task presented to a gated node comes back
 `TASK_STATE_FAILED` with the reason `dedup: task already held or done
 (AlreadyCompleted)` — exactly one execution per fingerprint, zero duplicates.
 
+## How agents discover & use this
+
+The loop closes in three commands, three OS processes:
+
+```sh
+# 1. A node serves AND advertises on the gossip ad board (a directory;
+#    one <agent_id>.json per agent, atomic write+rename):
+cargo run -p b00t-a2a -- serve --name disc-a \
+  --base-url http://127.0.0.1:7881 --bind 127.0.0.1:7881 \
+  --skills "echo:Echo:demo,build:Build:rust" \
+  --advertise /path/to/board --ad-ttl 60
+# → advertised: disc-a @ http://127.0.0.1:7881 (role specialist, ttl 60s)
+
+# 2. Any agent discovers peers: poll board → fold through the salvaged
+#    GossipTable (seq dedup + TTL) → fetch EVERY AgentCard through the
+#    standard resolver → LIVE / GHOST (with reason). Exit 1 if no live
+#    peers, so scripts can gate on discovery.
+cargo run -p b00t-a2a -- discover --board /path/to/board [--json]
+# LIVE   disc-a   [specialist]  skills: echo, build
+#         card:  disc-a v0.10.5 (verified via standard resolver)
+# GHOST  ghost-b  [specialist]  skills: echo
+#         reason: failed to fetch agent card: error sending request ...
+
+# 3. Use the discovered URL — the standard client path, no extra knowledge:
+cargo run -p b00t-a2a -- ask http://127.0.0.1:7881 --message "build it"
+# task …: Completed / artifact: … / PASS: task round-trip completed
+```
+
+The anti-ghost property is observable: a node whose card fetch fails is
+reported GHOST with its reason — never a silent drop, never a trusted
+registry row. Kill a serving node and its ad stays on the board but flips
+to GHOST at the next discovery. Live servers refresh their ad at ttl/3
+(seq bump), so a live node never ages out; a dead one does.
+
+**Transport seam**: `AdBoard` (publish/poll) is the only code that touches
+a wire. v1 = `FileBoard` — zero-dep, hermetic, real multi-process on one
+host (no redis/valkey client crate exists in this workspace, verified).
+valkey (`HSET`/`HGETALL` on one hash) and NATS are drop-in replacements at
+the trait; nothing else changes.
+
 ## Speak the raw wire (no SDK required)
 
 The server speaks the plain standard — verified with hand-rolled requests:
@@ -73,6 +113,7 @@ task states are `TASK_STATE_*`.
 | G3 ×4 | Gossip membership (salvaged `GossipTable`): bounded hop budget, stale-ghost exclusion, 3-node view convergence; ads carry `card_url` | ✅ |
 | G4 ×2 | Claim/dedup (salvaged `WorkBoard`): identical task ⇒ exactly one winner; fingerprint order-insensitive | ✅ |
 | G5 | Real-process leg: server + client OS processes over HTTP; raw card fetch, hand-rolled JSON-RPC round-trip, SDK-client round-trip (86 ms), duplicate-task dedup (90 ms) | ✅ |
+| G6 ×2 | Discovery loop: board round-trip + seq bump + malformed ignored; live/ghost/stale classification with card verified through the standard resolver | ✅ |
 
 ## Build notes
 

@@ -14,6 +14,7 @@
 
 pub mod card;
 pub mod dedup;
+pub mod discover;
 pub mod executor;
 pub mod gossip;
 pub mod server;
