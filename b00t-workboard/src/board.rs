@@ -101,6 +101,22 @@ impl Board {
     }
 
     fn init(conn: Connection) -> Result<Self> {
+        // 🤓 Durability posture: dedup correctness comes from the PRIMARY KEY,
+        // not from fsync — a claim lost to a power failure simply re-runs
+        // (execution is idempotent), while an in-flight double-win can never
+        // happen because the PK serialises it. So trade last-commits durability
+        // for throughput:
+        //   - WAL: readers never block the writer (and vice versa);
+        //   - synchronous=NORMAL: fsync at checkpoints, not per commit — this
+        //     was the difference between ~1ms and ~150ms claim RTT on a busy
+        //     disk (Rung 3 three-node validation, 2026-12-22);
+        //   - busy_timeout: concurrent processes wait on the write lock instead
+        //     of erroring out.
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;",
+        )?;
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
