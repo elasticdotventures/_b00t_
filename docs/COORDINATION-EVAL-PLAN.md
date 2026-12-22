@@ -184,7 +184,11 @@ external deps, and every later rung is an A/B against it.
 2. Add claim/lease → **Rung 1** (dedup proved).
 3. Add advertise/match → **Rung 2** (routing proved).
 4. Promote to real nodes → **Rung 3** (cross-machine + recovery proved). ✅ 2026-12-22
-   (fung1↔sm3lly tailnet e2e, dedup gate PASS; shinyDGX pending Tailscale auth)
+   (fung1↔sm3lly tailnet e2e, dedup gate PASS; **three-node validation same day**: fung1
+   board + sm3lly x86_64 + shinydgx aarch64, 12 agents, starts 7 ms apart, 600 distinct →
+   wins 166+434=600, dups 0, misroutes 0. Also found + fixed: default rusqlite
+   `synchronous=FULL` made claims ~150 ms on a loaded disk; WAL+NORMAL cut p50 280× —
+   `ea0c9e67`.)
 5. Transport bake-off → **Rung 4** (pick transport by evidence). ✅ 2026-12-22
    (§4.1: SQLite broker wins on measured latency at equal correctness — ship it and stop)
 6. Only then: org structure → **Rung 5** (kept iff it beats flat).

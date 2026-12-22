@@ -66,8 +66,19 @@ central single-writer board (`src/server.rs` + `src/race.rs`):
 - **Cross-machine e2e**: release binary scp'd fung1→sm3lly; 6 agents on sm3lly raced a
   board on fung1 over the tailnet (100.65.187.40:7878):
   `wins=20=distinct, duplicates=0 — DEDUP GATE PASS` (p50 ≈1 ms).
+- **Three-node validation** (2026-12-22): fung1 board + **sm3lly (x86_64)** + **shinydgx
+  (aarch64/GB10, native build)**, 12 agents total, barrier-synchronised starts **7 ms
+  apart**, 2400 submissions / 600 distinct per fleet:
+  `wins 166+434 = 600 = distinct, duplicates 0+0, misroutes 0 — DEDUP GATE PASS` on both
+  machines. Cross-machine dedup holds across two CPU architectures over the tailnet.
 - **32-process race** (`board::tests::concurrent_claim_yields_exactly_one_winner`) proves
   claim atomicity at the storage layer independent of transport.
+
+🤓 Operational finding (three-node run): with first-come-first-served claims, ~90 ms of
+clock skew can hand one fleet a decisive head start — a 100-fingerprint race was swept
+100-0 by an 88 ms head start (6 agents burn the whole fingerprint list in <90 ms). Size
+the workload relative to expected skew (here: 600 distinct → both fleets won 166/434),
+or barrier-synchronise the starts.
 
 ## Rung 4 — transport bake-off (decided 2026-12-22)
 
