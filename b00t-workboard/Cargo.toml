@@ -1,0 +1,23 @@
+[package]
+name = "b00t-workboard"
+description = "Minimal single-writer work-board: dedup (claim/lease) + capability routing for multi-agent coordination. Eval-gated seed for Rungs 0-2 of docs/COORDINATION-EVAL-PLAN.md."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+rusqlite = { version = "0.32", features = ["bundled"] }
+clap = { workspace = true }
+chrono = { workspace = true }
+
+# 🤓 No dev-dependencies: the eval is hermetic + deterministic (seeded workload),
+#    so a plain `cargo test -p b00t-workboard` proves Rungs 0-2 with zero flake.
+
+[lints]
+workspace = true
