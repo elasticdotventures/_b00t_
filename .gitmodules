@@ -118,3 +118,6 @@
 [submodule "vendor/linkml-b00t"]
 	path = vendor/linkml-b00t
 	url = https://github.com/linkml/linkml.git
+[submodule "vendor/ufo-types"]
+	path = vendor/ufo-types
+	url = https://github.com/PromptExecution/ufo-types.git
