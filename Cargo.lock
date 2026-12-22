@@ -2109,6 +2109,7 @@ dependencies = [
  "opentelemetry-otlp 0.30.0",
  "opentelemetry_sdk 0.30.0",
  "pgwire",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-opentelemetry",

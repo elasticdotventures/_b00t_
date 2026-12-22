@@ -1,0 +1,19 @@
+{
+  "describe": {
+    "sql": "SELECT 'café' AS \"résumé\", '$1' AS \"$1 literal\"",
+    "columns": ["résumé", "$1 literal"]
+  },
+  "binding": {
+    "sql": "SELECT '$1' AS marker, $1::INTEGER AS number, $2::VARCHAR AS word, $3::BLOB AS payload",
+    "number": 42,
+    "word": "élève",
+    "marker": "$1",
+    "payload": [0, 255, 39]
+  },
+  "serial": {
+    "ddl": "CREATE TABLE public.version (id BIGSERIAL PRIMARY KEY, label TEXT)",
+    "insert": "INSERT INTO public.version (label) VALUES ('first'), ('second')",
+    "select": "SELECT id FROM public.version ORDER BY id",
+    "expected_ids": [1, 2]
+  }
+}

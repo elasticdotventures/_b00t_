@@ -81,8 +81,11 @@ impl AuthSource for DummyAuthSource {
         let salt = vec![0, 0, 0, 0];
         let password = env::var("PGDUCK_PASSWORD").unwrap_or_else(|_| "pencil".to_owned());
 
-        let hash_password =
-            hash_md5_password(login_info.user().as_ref().unwrap(), &password, salt.as_ref());
+        let hash_password = hash_md5_password(
+            login_info.user().as_ref().unwrap(),
+            &password,
+            salt.as_ref(),
+        );
         Ok(Password::new(Some(salt), hash_password.as_bytes().to_vec()))
     }
 }
@@ -94,9 +97,9 @@ impl SimpleQueryHandler for DuckDbBackend {
     where
         C: ClientInfo + Unpin + Send + Sync,
     {
-        let query = normalize_postgres_query(query);
-        tracing::info!(query, "simple_query");
         let conn = self.conn.lock().unwrap();
+        let query = prepare_compat_sql(&conn, query)?;
+        tracing::debug!(sql_bytes = query.len(), "simple_query");
         if query.to_uppercase().starts_with("SELECT") {
             let mut stmt = conn
                 .prepare(&query)
@@ -104,7 +107,9 @@ impl SimpleQueryHandler for DuckDbBackend {
             // DuckDB (unlike SQLite) only exposes column metadata AFTER
             // the statement has executed - query() first, then read the
             // descriptor back via Rows::as_ref(), not before .query().
-            let rows = stmt.query(duckdb::params![]).map_err(|e| PgWireError::ApiError(Box::new(e)))?;
+            let rows = stmt
+                .query(duckdb::params![])
+                .map_err(|e| PgWireError::ApiError(Box::new(e)))?;
             let header = Arc::new(row_desc_from_stmt(rows.as_ref().unwrap())?);
             let s = encode_row_data(rows, header.clone());
             Ok(vec![Response::Query(QueryResponse::new(header, s))])
@@ -127,7 +132,13 @@ fn row_desc_from_stmt(stmt: &Statement) -> PgWireResult<Vec<FieldInfo>> {
                 .map_err(|e| PgWireError::ApiError(Box::new(e)))?
                 .to_owned();
             let field_type = arrow_type_to_pg_type(&stmt.column_type(idx));
-            Ok(FieldInfo::new(name, None, None, field_type, format.format_for(idx)))
+            Ok(FieldInfo::new(
+                name,
+                None,
+                None,
+                field_type,
+                format.format_for(idx),
+            ))
         })
         .collect()
 }
@@ -156,7 +167,9 @@ fn encode_row_data(
                 ValueRef::Float(f) => encoder.encode_field(&f).unwrap(),
                 ValueRef::Double(f) => encoder.encode_field(&f).unwrap(),
                 ValueRef::Text(t) => {
-                    encoder.encode_field(&String::from_utf8_lossy(t).as_ref()).unwrap();
+                    encoder
+                        .encode_field(&String::from_utf8_lossy(t).as_ref())
+                        .unwrap();
                 }
                 ValueRef::Blob(b) => encoder.encode_field(&b).unwrap(),
                 // HugeInt/UHugeInt/Decimal/Timestamp/Date32/Time64/Interval/
@@ -171,7 +184,7 @@ fn encode_row_data(
     stream::iter(results)
 }
 
-fn get_params(portal: &Portal<String>) -> Vec<Box<dyn ToSql>> {
+fn get_params(portal: &Portal<String>) -> PgWireResult<Vec<Box<dyn ToSql>>> {
     let mut results = Vec::with_capacity(portal.parameter_len());
     for i in 0..portal.parameter_len() {
         // PostgreSQL clients commonly omit parameter OIDs in Parse and let
@@ -184,33 +197,47 @@ fn get_params(portal: &Portal<String>) -> Vec<Box<dyn ToSql>> {
             .parameter_types
             .get(i)
             .and_then(|t| t.as_ref())
+            .filter(|t| **t != Type::UNKNOWN)
             .unwrap_or(&Type::TEXT);
         match param_type {
             &Type::BOOL => {
-                results.push(Box::new(portal.parameter::<bool>(i, param_type).unwrap()) as Box<dyn ToSql>);
+                results.push(Box::new(portal.parameter::<bool>(i, param_type)?) as Box<dyn ToSql>);
             }
             &Type::INT2 => {
-                results.push(Box::new(portal.parameter::<i16>(i, param_type).unwrap()) as Box<dyn ToSql>);
+                results.push(Box::new(portal.parameter::<i16>(i, param_type)?) as Box<dyn ToSql>);
             }
             &Type::INT4 => {
-                results.push(Box::new(portal.parameter::<i32>(i, param_type).unwrap()) as Box<dyn ToSql>);
+                results.push(Box::new(portal.parameter::<i32>(i, param_type)?) as Box<dyn ToSql>);
             }
             &Type::INT8 => {
-                results.push(Box::new(portal.parameter::<i64>(i, param_type).unwrap()) as Box<dyn ToSql>);
+                results.push(Box::new(portal.parameter::<i64>(i, param_type)?) as Box<dyn ToSql>);
             }
             &Type::TEXT | &Type::VARCHAR => {
-                results.push(Box::new(portal.parameter::<String>(i, param_type).unwrap()) as Box<dyn ToSql>);
+                results
+                    .push(Box::new(portal.parameter::<String>(i, param_type)?) as Box<dyn ToSql>);
             }
             &Type::FLOAT4 => {
-                results.push(Box::new(portal.parameter::<f32>(i, param_type).unwrap()) as Box<dyn ToSql>);
+                results.push(Box::new(portal.parameter::<f32>(i, param_type)?) as Box<dyn ToSql>);
             }
             &Type::FLOAT8 => {
-                results.push(Box::new(portal.parameter::<f64>(i, param_type).unwrap()) as Box<dyn ToSql>);
+                results.push(Box::new(portal.parameter::<f64>(i, param_type)?) as Box<dyn ToSql>);
             }
-            _ => unimplemented!("parameter type not supported"),
+            &Type::BYTEA => {
+                results.push(Box::new(portal.parameter::<Vec<u8>>(i, param_type)?) as Box<dyn ToSql>);
+            }
+            _ => {
+                return Err(PgWireError::ApiError(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("parameter type {param_type:?} is not supported by pgduck"),
+                ))));
+            }
         }
     }
-    results
+    Ok(results)
+}
+
+fn plan_extended_query(portal: &Portal<String>) -> PgWireResult<(&str, Vec<Box<dyn ToSql>>)> {
+    Ok((&portal.statement.statement, get_params(portal)?))
 }
 
 #[async_trait]
@@ -232,23 +259,23 @@ impl ExtendedQueryHandler for DuckDbBackend {
     where
         C: ClientInfo + Unpin + Send + Sync,
     {
+        let (query, params) = plan_extended_query(portal)?;
         let conn = self.conn.lock().unwrap();
-        let query = &portal.statement.statement;
-        tracing::info!(query = query.as_str(), "extended_query");
-        let execution_query = normalize_postgres_query(&query_with_bound_params(query, portal));
-        tracing::info!(execution_query = execution_query.as_str(), parameters = portal.parameter_len(), "extended_query_plan");
+        let execution_query = prepare_compat_sql(&conn, query)?;
+        tracing::debug!(
+            sql_bytes = execution_query.len(),
+            parameters = params.len(),
+            "extended_query_plan"
+        );
         let mut stmt = conn
             .prepare(&execution_query)
             .map_err(|e| PgWireError::ApiError(Box::new(e)))?;
-        let params = get_params(portal);
-        let params_ref: Vec<&dyn ToSql> = if execution_query == *query {
-            params.iter().map(|f| f.as_ref()).collect()
-        } else {
-            Vec::new()
-        };
+        let params_ref: Vec<&dyn ToSql> = params.iter().map(|f| f.as_ref()).collect();
 
         if query.to_uppercase().starts_with("SELECT") {
-            let rows = stmt.query(params_ref.as_slice()).map_err(|e| PgWireError::ApiError(Box::new(e)))?;
+            let rows = stmt
+                .query(params_ref.as_slice())
+                .map_err(|e| PgWireError::ApiError(Box::new(e)))?;
             let header = Arc::new(row_desc_from_stmt(rows.as_ref().unwrap())?);
             let s = encode_row_data(rows, header.clone());
             Ok(Response::Query(QueryResponse::new(header, s)))
@@ -285,15 +312,17 @@ impl ExtendedQueryHandler for DuckDbBackend {
         C: ClientInfo + Unpin + Send + Sync,
     {
         let conn = self.conn.lock().unwrap();
-        let param_count = stmt
-            .parameter_types
-            .len()
-            .max(positional_parameter_count(&stmt.statement));
+        let param_count = stmt.parameter_types.len().max(
+            conn.prepare(&stmt.statement)
+                .map(|prepared| prepared.parameter_count())
+                .unwrap_or(0),
+        );
         let param_types = (0..param_count)
             .map(|i| {
                 stmt.parameter_types
                     .get(i)
                     .and_then(|t| t.clone())
+                    .filter(|t| *t != Type::UNKNOWN)
                     .unwrap_or(Type::TEXT)
             })
             .collect();
@@ -315,13 +344,112 @@ impl ExtendedQueryHandler for DuckDbBackend {
     }
 }
 
-/// DuckDB accepts most PostgreSQL DDL, but does not implement PostgreSQL's
-/// serial pseudo-types. Forgejo uses BIGSERIAL for its migration version table;
-/// BIGINT preserves the column shape while avoiding a startup failure.
-fn normalize_postgres_query(query: &str) -> String {
-    query
-        .replace("BIGSERIAL", "BIGINT")
-        .replace("bigserial", "bigint")
+/// DuckDB has no BIGSERIAL pseudo-type. Keep the generated-value semantics by
+/// creating a stable sequence for each BIGSERIAL column in CREATE TABLE and
+/// using it as the column default. The stable name keeps IF NOT EXISTS DDL
+/// idempotent across process restarts.
+fn prepare_compat_sql(conn: &Connection, query: &str) -> PgWireResult<String> {
+    let (sql, sequences) = rewrite_bigserial(query);
+    for sequence in sequences {
+        conn.execute_batch(&format!("CREATE SEQUENCE IF NOT EXISTS public.{sequence}"))
+            .map_err(|e| PgWireError::ApiError(Box::new(e)))?;
+    }
+    Ok(sql)
+}
+
+fn rewrite_bigserial(query: &str) -> (String, Vec<String>) {
+    if !query
+        .trim_start()
+        .to_ascii_uppercase()
+        .starts_with("CREATE TABLE")
+    {
+        return (query.to_owned(), Vec::new());
+    }
+
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in query.bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+    }
+
+    let bytes = query.as_bytes();
+    let mut sql = String::with_capacity(query.len());
+    let mut sequences = Vec::new();
+    let mut copy_from = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' | b'"' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == quote {
+                        i += 1;
+                        if i < bytes.len() && bytes[i] == quote {
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                let mut depth = 1;
+                while i + 1 < bytes.len() && depth > 0 {
+                    if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                        depth += 1;
+                        i += 2;
+                    } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                        depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'$' => {
+                let mut end = i + 1;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                {
+                    end += 1;
+                }
+                if bytes.get(end) == Some(&b'$') {
+                    let delimiter = &query[i..=end];
+                    if let Some(close) = query[end + 1..].find(delimiter) {
+                        i = end + 1 + close + delimiter.len();
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+            byte if byte.is_ascii_alphabetic() || byte == b'_' => {
+                let start = i;
+                i += 1;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                if query[start..i].eq_ignore_ascii_case("BIGSERIAL") {
+                    let sequence = format!("pgduck_serial_{hash:016x}_{}", sequences.len() + 1);
+                    sql.push_str(&query[copy_from..start]);
+                    sql.push_str(&format!("BIGINT DEFAULT nextval('public.{sequence}')"));
+                    sequences.push(sequence);
+                    copy_from = i;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    sql.push_str(&query[copy_from..]);
+    (sql, sequences)
 }
 
 // See do_describe_statement's comment above for why this exists instead
@@ -338,17 +466,16 @@ fn describe_query_fields(conn: &Connection, query: &str) -> PgWireResult<Vec<Fie
     // some DDL) - no result columns is a valid, non-error Describe
     // response for those, matching what Postgres itself returns for an
     // INSERT/DDL statement with no RETURNING clause.
-    let describe_query = query_for_describe(query);
-    let mut stmt = match conn.prepare(&format!("DESCRIBE {describe_query}")) {
+    let mut stmt = match conn.prepare(&format!("DESCRIBE {query}")) {
         Ok(s) => s,
         Err(_) => return Ok(Vec::new()),
     };
-    // Describe is called before Bind/Execute. A query may therefore contain
-    // `$n` placeholders with no values yet; DuckDB rejects executing the
-    // metadata statement with an empty parameter list. Returning an empty
-    // schema lets pgwire complete Describe and the real Execute path bind the
-    // values normally.
-    let mut rows = match stmt.query(duckdb::params![]) {
+    // DuckDB understands PostgreSQL's $n placeholders. Bind typed NULLs to
+    // the metadata query so its parser, rather than a SQL text rewrite,
+    // determines which $n occurrences are actual parameters.
+    let nulls = vec![None::<String>; stmt.parameter_count()];
+    let params: Vec<&dyn ToSql> = nulls.iter().map(|value| value as &dyn ToSql).collect();
+    let mut rows = match stmt.query(params.as_slice()) {
         Ok(rows) => rows,
         Err(_) => return Ok(Vec::new()),
     };
@@ -367,84 +494,6 @@ fn describe_query_fields(conn: &Connection, query: &str) -> PgWireResult<Vec<Fie
         idx += 1;
     }
     Ok(fields)
-}
-
-/// Replace PostgreSQL positional parameters with NULL literals for DuckDB's
-/// metadata-only DESCRIBE query. The real query is still executed later with
-/// the bound values; this substitution only supplies a type-compatible value
-/// while pgwire is answering Describe before Bind/Execute.
-fn query_for_describe(query: &str) -> String {
-    let bytes = query.as_bytes();
-    let mut out = String::with_capacity(query.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
-            out.push_str("NULL");
-            i += 2;
-            while i < bytes.len() && bytes[i].is_ascii_digit() {
-                i += 1;
-            }
-        } else {
-            out.push(bytes[i] as char);
-            i += 1;
-        }
-    }
-    out
-}
-
-fn positional_parameter_count(query: &str) -> usize {
-    let bytes = query.as_bytes();
-    let mut max_index = 0;
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'$' && bytes[i + 1].is_ascii_digit() {
-            let start = i + 1;
-            let mut end = start;
-            while end < bytes.len() && bytes[end].is_ascii_digit() { end += 1; }
-            if let Ok(index) = std::str::from_utf8(&bytes[start..end]).unwrap_or("0").parse::<usize>() {
-                max_index = max_index.max(index);
-            }
-            i = end;
-        } else {
-            i += 1;
-        }
-    }
-    max_index
-}
-
-fn query_with_bound_params(query: &str, portal: &Portal<String>) -> String {
-    if portal.parameter_len() == 0 {
-        return query.to_owned();
-    }
-    let mut out = String::with_capacity(query.len());
-    let bytes = query.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
-            let start = i + 1;
-            let mut end = start;
-            while end < bytes.len() && bytes[end].is_ascii_digit() { end += 1; }
-            let idx = std::str::from_utf8(&bytes[start..end]).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
-            if idx == 0 || idx > portal.parameter_len() {
-                out.push_str("NULL");
-            } else {
-                let value = portal.parameter::<String>(idx - 1, &Type::TEXT).ok().flatten();
-                match value {
-                    Some(value) => {
-                        out.push('\'');
-                        out.push_str(&value.replace('\'', "''"));
-                        out.push('\'');
-                    }
-                    None => out.push_str("NULL"),
-                }
-            }
-            i = end;
-        } else {
-            out.push(bytes[i] as char);
-            i += 1;
-        }
-    }
-    out
 }
 
 impl DuckDbBackend {
@@ -495,7 +544,13 @@ impl PgWireServerHandlers for DuckDbBackendFactory {
 
     fn startup_handler(&self) -> Arc<impl StartupHandler> {
         let mut parameters = DefaultServerParameterProvider::default();
-        let version = self.handler.conn.lock().unwrap().version().unwrap_or_else(|_| "unknown".to_owned());
+        let version = self
+            .handler
+            .conn
+            .lock()
+            .unwrap()
+            .version()
+            .unwrap_or_else(|_| "unknown".to_owned());
         parameters.server_version = format!("b00t-pgduck/duckdb-{version}");
 
         Arc::new(Md5PasswordAuthStartupHandler::new(
@@ -543,7 +598,10 @@ fn init_tracing() {
             .init();
         tracing::info!("otel tracing enabled, exporting to OTEL_EXPORTER_OTLP_ENDPOINT");
     } else {
-        tracing_subscriber::registry().with(env_filter).with(fmt_layer).init();
+        tracing_subscriber::registry()
+            .with(env_filter)
+            .with(fmt_layer)
+            .init();
         tracing::info!("OTEL_EXPORTER_OTLP_ENDPOINT unset - stderr logging only, no otel export");
     }
 }
@@ -563,5 +621,103 @@ pub async fn main() {
         let incoming_socket = listener.accept().await.unwrap();
         let factory_ref = factory.clone();
         tokio::spawn(async move { process_socket(incoming_socket.0, None, factory_ref).await });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pgwire::messages::extendedquery::Bind;
+    use serde_json::Value;
+
+    fn fixture() -> Value {
+        serde_json::from_str(include_str!("../tests/pgduck_compat.json")).unwrap()
+    }
+
+    #[test]
+    fn describe_preserves_unicode_and_quoted_parameter_text() {
+        let fixture = fixture();
+        let case = &fixture["describe"];
+        let conn = Connection::open_in_memory().unwrap();
+        let fields = describe_query_fields(&conn, case["sql"].as_str().unwrap()).unwrap();
+        let names: Vec<_> = fields.iter().map(FieldInfo::name).collect();
+        let expected: Vec<_> = case["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn extended_query_keeps_sql_and_binds_binary_and_text_values() {
+        let fixture = fixture();
+        let case = &fixture["binding"];
+        let sql = case["sql"].as_str().unwrap();
+        let number = case["number"].as_i64().unwrap() as i32;
+        let word = case["word"].as_str().unwrap();
+        let payload: Vec<u8> = case["payload"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_u64().unwrap() as u8)
+            .collect();
+        let bind = Bind::new(
+            None,
+            None,
+            vec![1, 0, 1],
+            vec![
+                Some(number.to_be_bytes().to_vec().into()),
+                Some(word.as_bytes().to_vec().into()),
+                Some(payload.clone().into()),
+            ],
+            vec![],
+        );
+        let statement = Arc::new(StoredStatement::new(
+            String::new(),
+            sql.to_owned(),
+            vec![Some(Type::INT4), None, Some(Type::BYTEA)],
+        ));
+        let portal = Portal::try_new(&bind, statement).unwrap();
+        let (execution_sql, params) = plan_extended_query(&portal).unwrap();
+        assert_eq!(execution_sql, sql);
+        assert!(!execution_sql.contains(word));
+        let conn = Connection::open_in_memory().unwrap();
+        let mut stmt = conn.prepare(execution_sql).unwrap();
+        let refs: Vec<&dyn ToSql> = params.iter().map(|value| value.as_ref()).collect();
+        let mut rows = stmt.query(refs.as_slice()).unwrap();
+        let row = rows.next().unwrap().unwrap();
+        assert_eq!(
+            row.get::<_, String>(0).unwrap(),
+            case["marker"].as_str().unwrap()
+        );
+        assert_eq!(row.get::<_, i32>(1).unwrap(), number);
+        assert_eq!(row.get::<_, String>(2).unwrap(), word);
+        assert_eq!(row.get::<_, Vec<u8>>(3).unwrap(), payload);
+    }
+
+    #[test]
+    fn bigserial_generates_values_when_id_is_omitted() {
+        let fixture = fixture();
+        let case = &fixture["serial"];
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE SCHEMA public").unwrap();
+        let ddl = prepare_compat_sql(&conn, case["ddl"].as_str().unwrap()).unwrap();
+        conn.execute(&ddl, []).unwrap();
+        conn.execute(case["insert"].as_str().unwrap(), []).unwrap();
+        let mut stmt = conn.prepare(case["select"].as_str().unwrap()).unwrap();
+        let ids: Vec<i64> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let expected: Vec<i64> = case["expected_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect();
+        assert_eq!(ids, expected);
     }
 }
