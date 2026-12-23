@@ -1,0 +1,14 @@
+name = "kicad"
+winget_id = "KiCad.KiCad"
+version = "9.0"
+default_exe = "cli"
+version_args = ["version"]
+
+[exe]
+cli = 'C:\Program Files\KiCad\{version}\bin\kicad-cli.exe'
+gui = 'C:\Program Files\KiCad\{version}\bin\kicad.exe'
+
+[smoke]
+args = ["pcb", "export", "gerbers", "--output", '{out}\', "{fixture}"]
+fixture = "smoke.kicad_pcb"
+output = "smoke-F_Cu.gtl"

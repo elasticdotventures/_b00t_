@@ -167,6 +167,7 @@ pub mod hooks;
 pub mod dispatch;
 pub mod dispatch_sysml;
 pub mod lifecycle;
+pub mod winapp;
 
 pub use datum_types::*;
 pub use boot_datum::*;

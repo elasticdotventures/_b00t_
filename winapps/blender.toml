@@ -1,0 +1,12 @@
+name = "blender"
+winget_id = "BlenderFoundation.Blender"
+version = "4.5"
+default_exe = "blender"
+version_args = ["--version"]
+
+[exe]
+blender = 'C:\Program Files\Blender Foundation\Blender {version}\blender.exe'
+
+[smoke]
+args = ["--background", "--factory-startup", "--python-exit-code", "1", "--python-expr", "import bpy; bpy.ops.wm.save_as_mainfile(filepath=r'{out}\\smoke.blend')"]
+output = "smoke.blend"
