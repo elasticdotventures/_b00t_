@@ -216,7 +216,7 @@ pub fn apply_install(
     let mut command = vec![script.to_string(), "logged".to_string()];
     command.extend_from_slice(args);
     let out = host
-        .capture(Path::new("bash"), &command)
+        .capture_showing_stderr(Path::new("bash"), &command)
         .with_context(step)?;
     print!("{}", out.stdout);
     let log = out
@@ -229,7 +229,7 @@ pub fn apply_install(
     let see = log
         .as_ref()
         .map(|path| format!(" (log: {path})"))
-        .unwrap_or_default();
+        .unwrap_or_else(|| " (no transcript)".to_string());
     if out.code != 0 {
         bail!(
             "{}: expected exit 0 from the elevated command, got {}{see}",
@@ -556,6 +556,32 @@ mod tests {
             &["kicad: install", "exit 0", "3", r"C:\x\admin.log"],
         );
         assert_eq!(host.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn apply_lets_stderr_of_the_elevated_command_through() {
+        let host = installed();
+        host.reply(0, TRANSCRIPT, &[]);
+        host.reply(0, "9.0.10", &[]);
+        apply(&host).unwrap();
+        // Only the elevated command (call 0), not the version query.
+        assert_eq!(*host.shown_stderr.borrow(), [0]);
+    }
+
+    #[test]
+    fn apply_without_transcript_says_so() {
+        // What win-admin prints when the UAC prompt is declined: nothing.
+        let host = installed();
+        host.reply(1, "", &[]);
+        one_line(
+            apply(&host).unwrap_err(),
+            &["kicad: install", "got 1", "(no transcript)"],
+        );
+
+        let host = installed();
+        host.reply(0, "", &[]);
+        host.reply(0, "9.0.10", &[]);
+        assert_eq!(apply(&host).unwrap(), None);
     }
 
     #[test]

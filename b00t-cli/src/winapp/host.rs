@@ -19,6 +19,8 @@ pub trait Host {
     fn exists(&self, p: &Path) -> bool;
     /// Run and collect stdout; stderr is discarded.
     fn capture(&self, exe: &Path, args: &[String]) -> Result<Captured>;
+    /// Like `capture`, but stderr is passed through to the caller's.
+    fn capture_showing_stderr(&self, exe: &Path, args: &[String]) -> Result<Captured>;
     /// Run with stdout and stderr passed through; returns the exit code.
     fn stream(&self, exe: &Path, args: &[String]) -> Result<i32>;
     /// New empty directory that Windows programs can write to.
@@ -47,6 +49,17 @@ fn wslpath(flag: &str, path: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout)
         .trim_end_matches(['\r', '\n'])
         .to_string())
+}
+
+/// Run to completion; stderr is discarded unless `command` says otherwise.
+fn collect(mut command: Command, exe: &Path) -> Result<Captured> {
+    let out = command
+        .output()
+        .with_context(|| format!("cannot run {}", exe.display()))?;
+    Ok(Captured {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+    })
 }
 
 /// `ancestor_win` followed by the components of `rest`, `\`-separated.
@@ -89,13 +102,13 @@ impl Host for WslHost {
     }
 
     fn capture(&self, exe: &Path, args: &[String]) -> Result<Captured> {
-        let out = command(exe, args)
-            .output()
-            .with_context(|| format!("cannot run {}", exe.display()))?;
-        Ok(Captured {
-            code: out.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        })
+        collect(command(exe, args), exe)
+    }
+
+    fn capture_showing_stderr(&self, exe: &Path, args: &[String]) -> Result<Captured> {
+        let mut command = command(exe, args);
+        command.stderr(Stdio::inherit());
+        collect(command, exe)
     }
 
     fn stream(&self, exe: &Path, args: &[String]) -> Result<i32> {
@@ -148,6 +161,8 @@ mod fake {
         pub temp_dirs: RefCell<Vec<PathBuf>>,
         /// File names in the newest temp dir when each program started.
         pub seen: RefCell<Vec<Vec<String>>>,
+        /// Indices into `calls` of the captures that passed stderr through.
+        pub shown_stderr: RefCell<Vec<usize>>,
     }
 
     impl FakeHost {
@@ -212,6 +227,13 @@ mod fake {
             })
         }
 
+        fn capture_showing_stderr(&self, exe: &Path, args: &[String]) -> Result<Captured> {
+            self.shown_stderr
+                .borrow_mut()
+                .push(self.calls.borrow().len());
+            self.capture(exe, args)
+        }
+
         fn stream(&self, exe: &Path, args: &[String]) -> Result<i32> {
             Ok(self.run(exe, args)?.code)
         }
@@ -227,6 +249,16 @@ mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn capture_showing_stderr_collects_only_stdout() {
+        let args = ["-c", "echo out; echo stderr-passes-through >&2; exit 3"].map(String::from);
+        let got = WslHost
+            .capture_showing_stderr(Path::new("sh"), &args)
+            .unwrap();
+        assert_eq!((got.code, got.stdout.as_str()), (3, "out\n"));
+    }
 
     #[test]
     fn to_win_keeps_missing_leaf() {
