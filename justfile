@@ -29,6 +29,7 @@ mod b00t-admin 'vendor/b00t-admin/b00t-admin.just'
 mod rust-doc 'vendor/rust-doc.just'
 mod windows-mcp 'vendor/windows-mcp.just'
 mod win-admin '_b00t_/win-admin.just'
+mod winapp 'winapps/winapp.just'
 mod gh-runner-gpu 'k8s/gh-runner-gpu/gh-runner-gpu.just'
 # 🥾 Compound engineering workflow — 8-phase agile state machine
 mod compound-engineering '_b00t_/compound-engineering.just'

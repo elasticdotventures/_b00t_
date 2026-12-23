@@ -1,0 +1,148 @@
+//! `b00t-cli winapp`: drive Windows apps from WSL.
+
+use crate::winapp::host::{Host, WslHost};
+use crate::winapp::ops::{self, InstallPlan, State};
+use crate::winapp::record::{self, Record};
+use crate::winapp::spec::{find_spec, load_specs};
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+use std::time::Instant;
+
+#[derive(Parser, Debug)]
+pub struct WinappArgs {
+    /// Directory of app descriptions (the repository's `winapps`).
+    #[arg(long)]
+    pub dir: PathBuf,
+    #[command(subcommand)]
+    pub command: WinappCommand,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum WinappCommand {
+    /// Every described app and its state
+    List,
+    /// Check the version and run the smoke test
+    Health { app: String },
+    /// Show the install command; --apply runs it elevated
+    Install {
+        app: String,
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Run the app's executable; `wsl:` arguments become Windows paths
+    Run {
+        app: String,
+        /// Short name of the executable
+        #[arg(long)]
+        exe: Option<String>,
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+}
+
+impl WinappArgs {
+    /// Do the command and return the exit code. All but `list` are logged,
+    /// whether they succeed or not.
+    pub fn execute(&self) -> Result<i32> {
+        let (command, app, args) = match &self.command {
+            WinappCommand::List => return self.list(&WslHost),
+            WinappCommand::Health { app } => ("health", app, Vec::new()),
+            WinappCommand::Install { app, apply } => {
+                let args = apply.then(|| "--apply".to_string());
+                ("install", app, args.into_iter().collect())
+            }
+            WinappCommand::Run { app, exe, args } => {
+                let mut logged = Vec::new();
+                if let Some(exe) = exe {
+                    logged.extend(["--exe".to_string(), exe.clone(), "--".to_string()]);
+                }
+                logged.extend_from_slice(args);
+                ("run", app, logged)
+            }
+        };
+        let time = chrono::Utc::now().to_rfc3339();
+        let started = Instant::now();
+        let mut transcript = None;
+        let result = self.invoke(&WslHost, &mut transcript);
+        let record = Record {
+            time,
+            app: app.clone(),
+            command: command.to_string(),
+            args,
+            exit_code: *result.as_ref().unwrap_or(&1),
+            duration_ms: started.elapsed().as_millis(),
+            transcript,
+            session: std::env::var("B00T_SESSION").ok(),
+        };
+        // A log that cannot be written does not change what the command did.
+        if let Err(e) = record::append(&record::log_path(), &record) {
+            eprintln!("Warning: {e:#}");
+        }
+        result
+    }
+
+    fn list(&self, host: &dyn Host) -> Result<i32> {
+        for spec in load_specs(&self.dir)? {
+            let state = match ops::state(&spec, host)? {
+                State::Installed(v) => format!("installed {v}"),
+                State::WrongVersion(v) => format!("wrong version {v} (want {})", spec.version),
+                State::Unverified(why) => format!("unverified ({why})"),
+                State::Missing => "missing".to_string(),
+            };
+            println!("{}\t{state}", spec.name);
+        }
+        Ok(0)
+    }
+
+    fn invoke(&self, host: &dyn Host, transcript: &mut Option<String>) -> Result<i32> {
+        let specs = load_specs(&self.dir)?;
+        match &self.command {
+            WinappCommand::List => self.list(host),
+            WinappCommand::Health { app } => {
+                let spec = find_spec(&specs, app)?;
+                let version = ops::health(spec, &self.dir.join("fixtures"), host)?;
+                println!("{}: healthy {version}", spec.name);
+                Ok(0)
+            }
+            WinappCommand::Install { app, apply } => {
+                let spec = find_spec(&specs, app)?;
+                match ops::plan_install(spec, host)? {
+                    InstallPlan::Present(v) => println!("{}: already present {v}", spec.name),
+                    InstallPlan::Install { args } if *apply => {
+                        let win_admin = self.dir.join("../_b00t_/scripts/win-admin.sh");
+                        *transcript = ops::apply_install(spec, &args, &win_admin, host)?;
+                        println!("{}: installed", spec.name);
+                    }
+                    InstallPlan::Install { args } => println!(
+                        "{}: not installed; --apply would run elevated: {}",
+                        spec.name,
+                        args.join(" ")
+                    ),
+                }
+                Ok(0)
+            }
+            WinappCommand::Run { app, exe, args } => {
+                ops::run(find_spec(&specs, app)?, exe.as_deref(), args, host)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_run_passthrough() {
+        let cli = WinappArgs::try_parse_from([
+            "winapp", "--dir", "d", "run", "kicad", "--", "version", "--help",
+        ])
+        .unwrap();
+        let WinappCommand::Run { app, exe, args } = cli.command else {
+            panic!("not run");
+        };
+        assert_eq!((app.as_str(), exe), ("kicad", None));
+        assert_eq!(args, ["version", "--help"]);
+    }
+}
