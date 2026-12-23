@@ -17,11 +17,11 @@ install:
     cp "{{dir}}/stdio.sh" "$HOME/.local/bin/windows-mcp-stdio"
     chmod +x "$HOME/.local/bin/windows-mcp-stdio"
 
-# Read-only check: the server starts and reports the attached displays
+# Read-only check: the server starts and reports its control policy (never asks for control)
 health:
-    bash "{{dir}}/call.sh" DisplayInventory
+    bash "{{dir}}/call.sh" ControlStatus
 
-# Visible proof: show a Windows toast notification
+# Visible proof: toast notification (asks for desktop control; refused while you are typing)
 demo:
     bash "{{dir}}/call.sh" Notification '{"title":"b00t","message":"windows-mcp is running on this machine"}'
 

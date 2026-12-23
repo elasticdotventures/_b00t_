@@ -5,4 +5,5 @@ cd /mnt/c # Windows exes warn when started from a \\wsl$ path
 profile="$(wslpath -u "$(/mnt/c/Windows/System32/cmd.exe /c 'echo %USERPROFILE%' </dev/null | tr -d '\r')")"
 export ANONYMIZED_TELEMETRY=false
 export WSLENV="${WSLENV:+$WSLENV:}ANONYMIZED_TELEMETRY"
-exec "$profile/.local/bin/windows-mcp.exe" serve "$@"
+# strict: every tool but ControlStatus asks on screen and can be taken back
+exec "$profile/.local/bin/windows-mcp.exe" serve --control-policy strict "$@"
