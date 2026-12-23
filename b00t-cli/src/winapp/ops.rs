@@ -1,4 +1,4 @@
-//! What can be done with a described app: state, health and run.
+//! What can be done with a described app: state, health, run and install.
 
 use crate::winapp::host::Host;
 use crate::winapp::spec::{AppSpec, Version, find_version};
@@ -119,6 +119,135 @@ pub fn run(spec: &AppSpec, exe: Option<&str>, args: &[String], host: &dyn Host) 
     }
     let args = convert_args(args, host).with_context(step)?;
     host.stream(&path, &args).with_context(step)
+}
+
+/// What `install` has to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallPlan {
+    Present(Version),
+    /// Command to run elevated.
+    Install {
+        args: Vec<String>,
+    },
+}
+
+/// Newest version satisfying `required` in `winget show --versions` output,
+/// spelled as winget spells it. Prereleases (any letters) are skipped.
+pub fn pick_version(winget_versions: &str, required: &str) -> Option<String> {
+    winget_versions
+        .lines()
+        .map(str::trim)
+        // The list starts under a dashed rule; the header may contain digits.
+        .skip_while(|line| line.is_empty() || !line.chars().all(|c| c == '-'))
+        .skip(1)
+        .filter(|line| {
+            line.chars()
+                .all(|c| c.is_ascii_digit() || c == '.' || c == '-')
+                && find_version(line).is_some_and(|v| v.satisfies(required))
+        })
+        .max_by_key(|line| {
+            line.split(['.', '-'])
+                .map(|part| part.parse().unwrap_or(0))
+                .collect::<Vec<u64>>()
+        })
+        .map(str::to_string)
+}
+
+/// Decide whether to install, and with which command. Changes nothing.
+pub fn plan_install(spec: &AppSpec, host: &dyn Host) -> Result<InstallPlan> {
+    let step = || format!("{}: install", spec.name);
+    let expected = || format!("{}: expected {} or no executable", step(), spec.version);
+    match state(spec, host).with_context(step)? {
+        State::Installed(v) => return Ok(InstallPlan::Present(v)),
+        State::WrongVersion(v) => bail!("{}, found {v}", expected()),
+        State::Unverified(why) => bail!("{}, found unreadable version ({why})", expected()),
+        State::Missing => {}
+    }
+    let query = ["show", "--id", &spec.winget_id, "-e", "--versions"].map(String::from);
+    let out = host
+        .capture(Path::new("winget.exe"), &query)
+        .with_context(step)?;
+    if out.code != 0 {
+        bail!(
+            "{}: expected winget to list versions of {}, got exit {}",
+            step(),
+            spec.winget_id,
+            out.code
+        );
+    }
+    let version = pick_version(&out.stdout, &spec.version).ok_or_else(|| {
+        anyhow!(
+            "{}: expected winget to offer {} {}",
+            step(),
+            spec.winget_id,
+            spec.version
+        )
+    })?;
+    let args = [
+        "winget",
+        "install",
+        "--id",
+        &spec.winget_id,
+        "-e",
+        "--version",
+        &version,
+    ]
+    .map(String::from)
+    .to_vec();
+    Ok(InstallPlan::Install { args })
+}
+
+/// Run `args` elevated and logged through `win_admin`, then require the app to
+/// be installed. Returns the Windows path of the transcript, if one is named.
+pub fn apply_install(
+    spec: &AppSpec,
+    args: &[String],
+    win_admin: &Path,
+    host: &dyn Host,
+) -> Result<Option<String>> {
+    let step = || format!("{}: install", spec.name);
+    let script = win_admin.to_str().with_context(|| {
+        format!(
+            "{}: expected a UTF-8 script path {}",
+            step(),
+            win_admin.display()
+        )
+    })?;
+    let mut command = vec![script.to_string(), "logged".to_string()];
+    command.extend_from_slice(args);
+    let out = host
+        .capture(Path::new("bash"), &command)
+        .with_context(step)?;
+    print!("{}", out.stdout);
+    let log = out
+        .stdout
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("log: "))
+        .map(|path| path.trim_end().to_string());
+    // Failures name the transcript: the caller gets no return value then.
+    let see = log
+        .as_ref()
+        .map(|path| format!(" (log: {path})"))
+        .unwrap_or_default();
+    if out.code != 0 {
+        bail!(
+            "{}: expected exit 0 from the elevated command, got {}{see}",
+            step(),
+            out.code
+        );
+    }
+    let found = match state(spec, host).with_context(step)? {
+        State::Installed(_) => return Ok(log),
+        State::WrongVersion(v) => v.to_string(),
+        State::Unverified(why) => format!("unreadable version ({why})"),
+        State::Missing => "no executable".to_string(),
+    };
+    bail!(
+        "{}: expected {} afterwards, found {found}{see}",
+        step(),
+        spec.version
+    )
 }
 
 #[cfg(test)]
@@ -289,5 +418,153 @@ mod tests {
         assert!(err.contains("kicad: run") && err.contains(path), "{err}");
         assert!(!err.contains('\n'), "{err}");
         assert!(host.calls.borrow().is_empty());
+    }
+
+    const VERSIONS: &str =
+        "Found KiCad [KiCad.KiCad]\r\nVersion\r\n-------\r\n10.0.9\r\n9.0.9\r\n9.0.10\r\n9.0.0\r\n";
+    const INSTALL: [&str; 7] = [
+        "winget",
+        "install",
+        "--id",
+        "KiCad.KiCad",
+        "-e",
+        "--version",
+        "9.0.10",
+    ];
+    const TRANSCRIPT: &str = "> winget install\r\nlog: C:\\old.log\r\nSuccessfully installed\r\nlog: C:\\x\\admin.log\r\n";
+
+    fn apply(host: &FakeHost) -> Result<Option<String>> {
+        let args = INSTALL.map(String::from);
+        apply_install(&kicad(), &args, Path::new("/repo/win-admin.sh"), host)
+    }
+
+    fn one_line(err: anyhow::Error, parts: &[&str]) {
+        let err = format!("{err:#}");
+        for part in parts {
+            assert!(err.contains(part), "'{part}' not in: {err}");
+        }
+        assert!(!err.contains('\n'), "{err}");
+    }
+
+    #[test]
+    fn picks_numerically_newest_patch() {
+        assert_eq!(pick_version(VERSIONS, "9.0").as_deref(), Some("9.0.10"));
+        assert_eq!(pick_version(VERSIONS, "8.0"), None);
+    }
+
+    #[test]
+    fn pick_version_reads_only_the_list_and_skips_prereleases() {
+        let text =
+            "Found Tool 9.0.99 [a.b]\r\nVersion\r\n-------\r\n9.0.1\r\n9.0.1-1\r\n9.0.2-rc1\r\n";
+        assert_eq!(pick_version(text, "9.0").as_deref(), Some("9.0.1-1"));
+    }
+
+    #[test]
+    fn plan_is_present_when_installed() {
+        let host = installed();
+        host.reply(0, "9.0.0\r\n", &[]);
+        let InstallPlan::Present(v) = plan_install(&kicad(), &host).unwrap() else {
+            panic!("not present");
+        };
+        assert_eq!(v.to_string(), "9.0.0");
+        assert_eq!(host.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn plan_builds_exact_args() {
+        let host = FakeHost::default();
+        host.reply(0, VERSIONS, &[]);
+        let InstallPlan::Install { args } = plan_install(&kicad(), &host).unwrap() else {
+            panic!("not an install");
+        };
+        assert_eq!(args, INSTALL);
+        for arg in &args {
+            assert!(arg != "upgrade" && arg != "--force" && !arg.starts_with("--accept-"));
+        }
+        let calls = host.calls.borrow();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, Path::new("winget.exe"));
+        assert_eq!(
+            calls[0].1,
+            ["show", "--id", "KiCad.KiCad", "-e", "--versions"]
+        );
+    }
+
+    #[test]
+    fn plan_refuses_unverified() {
+        let host = installed();
+        host.reply(1, "", &[]);
+        one_line(
+            plan_install(&kicad(), &host).unwrap_err(),
+            &["kicad: install", "9.0", "exit 1"],
+        );
+        assert_eq!(host.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn plan_refuses_wrong_version() {
+        let host = installed();
+        host.reply(0, "10.0.1", &[]);
+        one_line(
+            plan_install(&kicad(), &host).unwrap_err(),
+            &["kicad: install", "9.0", "10.0.1"],
+        );
+        assert_eq!(host.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn plan_fails_when_winget_lacks_version() {
+        let host = FakeHost::default();
+        host.reply(0, "Version\r\n-------\r\n10.0.9\r\n", &[]);
+        one_line(
+            plan_install(&kicad(), &host).unwrap_err(),
+            &["kicad: install", "9.0", "KiCad.KiCad"],
+        );
+    }
+
+    #[test]
+    fn plan_fails_when_winget_fails() {
+        let host = FakeHost::default();
+        host.reply(5, VERSIONS, &[]);
+        one_line(
+            plan_install(&kicad(), &host).unwrap_err(),
+            &["kicad: install", "winget", "5"],
+        );
+    }
+
+    #[test]
+    fn apply_returns_transcript_and_rechecks() {
+        let host = installed();
+        host.reply(0, TRANSCRIPT, &[]);
+        host.reply(0, "9.0.10", &[]);
+        assert_eq!(apply(&host).unwrap().as_deref(), Some(r"C:\x\admin.log"));
+
+        let calls = host.calls.borrow();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].0, Path::new("bash"));
+        assert_eq!(calls[0].1[..2], ["/repo/win-admin.sh", "logged"]);
+        assert_eq!(calls[0].1[2..], INSTALL);
+        assert_eq!(calls[1].1, ["version"]);
+    }
+
+    #[test]
+    fn apply_fails_on_exit_code_and_names_transcript() {
+        let host = installed();
+        host.reply(3, TRANSCRIPT, &[]);
+        one_line(
+            apply(&host).unwrap_err(),
+            &["kicad: install", "exit 0", "3", r"C:\x\admin.log"],
+        );
+        assert_eq!(host.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn apply_fails_when_exe_still_missing() {
+        let host = FakeHost::default();
+        host.reply(0, TRANSCRIPT, &[]);
+        one_line(
+            apply(&host).unwrap_err(),
+            &["kicad: install", "9.0", "no executable", r"C:\x\admin.log"],
+        );
     }
 }
