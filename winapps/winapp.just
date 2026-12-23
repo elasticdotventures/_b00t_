@@ -25,3 +25,27 @@ install +args:
 [positional-arguments]
 run +args:
     @cargo run -q --manifest-path "{{manifest}}" -p b00t-cli --bin b00t-cli -- winapp --dir "{{source_directory()}}" run "$@"
+
+# Podman components (containers/README.md): just winapp build kicad-cli [version]
+[no-cd]
+[positional-arguments]
+build +args:
+    @"{{source_directory()}}/containers/components.sh" build "$@"
+
+# Serve a component's MCP server on stdio: just winapp mcp mcp-for-blender
+[no-cd]
+[positional-arguments]
+mcp component:
+    @"{{source_directory()}}/containers/components.sh" mcp "$@"
+
+# Run a headless tool on this directory: just winapp tool kicad-cli -- version
+[no-cd]
+[positional-arguments]
+tool +args:
+    @"{{source_directory()}}/containers/components.sh" tool "$@"
+
+# Show how the Blender add-on would be copied; `--apply` does it
+[no-cd]
+[positional-arguments]
+addon-install +args:
+    @"{{source_directory()}}/containers/components.sh" addon-install "$@"

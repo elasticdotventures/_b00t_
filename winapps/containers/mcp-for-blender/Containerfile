@@ -1,0 +1,11 @@
+# Stdio MCP server that drives Blender on Windows over 127.0.0.1:9876, so run it
+# with --network=host (WSL mirrored networking). Also copies the add-on: install-addon.
+FROM docker.io/library/python:3.12-slim
+ARG VERSION=2.7.0
+RUN pip install --no-cache-dir "mcp-for-blender==${VERSION}" \
+    && useradd --create-home --uid 1000 mcp
+ENV DISABLE_TELEMETRY=true \
+    BLENDERMCP_NO_UPDATE_CHECK=1 \
+    BLENDER_MCP_SAFE_MODE=1
+USER mcp
+ENTRYPOINT ["mcp-for-blender"]
