@@ -2,4 +2,5 @@
 
 pub mod host;
 pub mod ops;
+pub mod record;
 pub mod spec;
