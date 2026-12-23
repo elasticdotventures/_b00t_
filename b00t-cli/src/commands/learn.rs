@@ -628,7 +628,7 @@ async fn handle_search(path: &str, topic: Option<&str>, query: &str, limit: usiz
     // Initialize vector DB; classify failure for actionable harness output
     if let Err(e) = lfmf_system.initialize().await {
         let (_, msg) = classify_init_failure(&e);
-        println!("{}", msg);
+        eprintln!("{}", msg);
     }
 
     let results = if query.eq_ignore_ascii_case("list") {
@@ -640,11 +640,7 @@ async fn handle_search(path: &str, topic: Option<&str>, query: &str, limit: usiz
     };
 
     if results.is_empty() {
-        println!("No lessons found for '{}'", topic);
-        println!(
-            "\nRecord one: b00t learn {} --record \"<topic>: <body>\"",
-            topic
-        );
+        eprintln!("No matching lessons for '{}'", topic);
         return Ok(());
     }
 

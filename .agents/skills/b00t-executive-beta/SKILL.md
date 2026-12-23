@@ -28,7 +28,7 @@ Check that explicit paths win, missing stores fail closed, and a source clone be
 
 - For another failure, reduce it to one command and a synthetic JSON fixture. Run the failing test before changing the code. Patch the component that owns the behavior. Repeat the fixture and focused unit tests.
 - Track the work with `b00t task`. Ask an independent reviewer to test the same revision from a clean profile when delegation is authorized. Provide the contract, reproduction, paths and forbidden side effects. Request a brief verdict and one evidence line. Resolve conflicting observations before closing the task.
-- Record reusable lessons with `b00t lfmf` from the intended checkout and verify recall with `b00t lfmf advice <tool>`. Inspect the resulting diff. Keep private inventories, machine details, credentials and unrelated work out of upstream changes.
+- Record reusable lessons with `b00t lfmf` from the intended checkout. Check the first ten entries with `b00t lfmf advice <tool>`. For longer files, use `b00t learn <tool> --search "<distinctive phrase>" --limit 5` and check the returned text against the saved lesson. In an isolated filesystem fallback test, verify that an unrelated query yields no rows. A live vector index can also return related material. Inspect the resulting diff. Keep private inventories, machine details, credentials and unrelated work out of upstream changes.
 
 ## Return evidence
 

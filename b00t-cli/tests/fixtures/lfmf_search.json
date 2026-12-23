@@ -1,0 +1,29 @@
+{
+  "tool": "build",
+  "lessons": [
+    "Compiler: Pick a target directory",
+    "Packages: Verify package receipts",
+    "Archives: Inspect local tarballs",
+    "Symbols: Check foreign function names",
+    "Checkout: Use independent worktrees",
+    "Tests: Share the build cache",
+    "JSON: Keep diagnostics separate",
+    "Memory: Request capacity before running",
+    "Completion: Wait for process exit",
+    "Leases: Account for memory",
+    "Lease renewal: Divide durations before rounding",
+    "Expiry: Check the renewal interval",
+    "缓存: 独立目录共享缓存"
+  ],
+  "cases": [
+    { "query": "macaw", "limit": 5, "topics": [] },
+    { "query": "缓存 zzqx", "limit": 1, "topics": ["缓存"] },
+    { "query": "zzqx", "limit": 5, "topics": [] },
+    { "query": "   ", "limit": 5, "topics": [] },
+    { "query": "  LEASE RENEWAL  ", "limit": 1, "topics": ["Lease renewal"] },
+    { "query": "renew", "limit": 5, "topics": ["Lease renewal", "Expiry"] },
+    { "query": "lease renewal", "limit": 2, "topics": ["Lease renewal", "Leases"] },
+    { "query": "foreign names", "limit": 1, "topics": ["Symbols"] },
+    { "query": "renewal", "limit": 0, "topics": [] }
+  ]
+}
