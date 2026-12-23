@@ -2,3 +2,7 @@
 
 [b00t.has]
 moreutils = "20250703"
+
+# Windows 11 Pro host + WSL2. Role datum: _b00t_/test-dev.role.toml
+[b00t.node]
+role = "test-dev"

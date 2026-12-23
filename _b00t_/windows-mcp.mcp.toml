@@ -1,0 +1,17 @@
+[b00t]
+name = "windows-mcp"
+type = "mcp"
+hint = "Windows desktop control (screenshot, click, type, PowerShell, registry) — unsandboxed"
+
+[[b00t.gate]]
+command = "windows-mcp-stdio"
+
+[[b00t.mcp.stdio]]
+command = "windows-mcp-stdio"
+requires = []
+args = []
+priority = 0
+transport = "stdio"
+
+[roles]
+required_for = ["test-dev"]
