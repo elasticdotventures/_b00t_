@@ -17,12 +17,14 @@ use chrono::{Duration, Utc};
 use std::collections::HashMap;
 
 /// The one company-wide `ScopeStore::Global` instance, backed by
-/// `RedisConfig::default()` (localhost:6379) — same connection default
-/// `KvConfig`/`kv_store.rs` already use. `RedisScopeStore::open` never
-/// fails without a live connection (lazy client handle), matching
-/// `get_kv_store()`'s always-succeeds contract below.
+/// `RedisConfig::from_env_or_default()` (env: B00T_REDIS_URL / REDIS_URL /
+/// REDIS_HOST…; falls back to localhost:6379) — the shared Valkey is
+/// passworded, so credentials come from the environment, never defaults.
+/// `RedisScopeStore::open` never fails without a live connection (lazy
+/// client handle), matching `get_kv_store()`'s always-succeeds contract
+/// below.
 fn global_scope_store() -> RedisScopeStore {
-    RedisScopeStore::open(RedisConfig::default(), ScopeId::Global, None)
+    RedisScopeStore::open(RedisConfig::from_env_or_default(), ScopeId::Global, None)
         .expect("RedisScopeStore::open is infallible without a live connection")
 }
 

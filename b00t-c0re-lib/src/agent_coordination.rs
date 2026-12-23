@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::time::{timeout, Instant};
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 
 /// Agent metadata for discovery and capabilities
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -196,6 +196,229 @@ pub enum RequestUrgency {
     Emergency,
 }
 
+// ---------------------------------------------------------------------------
+// Live registry: expiring per-agent cards (dynamic hive discovery)
+// ---------------------------------------------------------------------------
+// 🤓 The hive is dynamic: agents come and go, so liveness must EXPIRE rather
+// than rot in a forever-hash. Each agent owns a key written with an explicit
+// TTL; a dead agent's card disappears on its own. The legacy hash is still
+// read for back-compat but entries older than the stale window are ignored
+// and lazily HDEL'd.
+
+/// Legacy shared hash — kept for back-compat with 0.10.x agents.
+pub const LEGACY_REGISTRY_KEY: &str = "b00t:agents:registry";
+/// Prefix for live per-agent cards — one key per agent so TTL can expire them.
+pub const LIVE_AGENT_KEY_PREFIX: &str = "b00t:agents:live:";
+/// Default time-to-live for a live card (seconds). Must exceed the heartbeat
+/// interval by a healthy margin so one dropped beat doesn't kill liveness.
+pub const DEFAULT_AGENT_TTL_SECS: u64 = 45;
+/// Default heartbeat interval (seconds).
+pub const DEFAULT_AGENT_HEARTBEAT_SECS: u64 = 15;
+/// Legacy entries older than this are treated as stale (the old 5-minute rule).
+pub const LEGACY_STALE_SECS: u64 = 300;
+
+fn env_secs(var: &str, fallback: u64) -> u64 {
+    std::env::var(var)
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(fallback)
+}
+
+/// Card TTL from `B00T_AGENT_TTL_SECS` (default 45s).
+pub fn agent_ttl_secs() -> u64 {
+    env_secs("B00T_AGENT_TTL_SECS", DEFAULT_AGENT_TTL_SECS)
+}
+
+/// Heartbeat interval from `B00T_AGENT_HEARTBEAT_SECS` (default 15s), clamped
+/// so it always leaves at least one fresh beat inside the TTL window.
+pub fn agent_heartbeat_secs() -> u64 {
+    let ttl = agent_ttl_secs();
+    let hb = env_secs("B00T_AGENT_HEARTBEAT_SECS", DEFAULT_AGENT_HEARTBEAT_SECS);
+    hb.min(ttl.saturating_sub(1).max(1))
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Procedurally generated, expiring presence card (REQ 1 + REQ 2).
+///
+/// Built at run time from live facts — nothing here is committed to version
+/// control. `expires_at` is authoritative; readers also treat `now >=
+/// expires_at` as dead so a slow-Redis clock skew can't resurrect a corpse.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AgentCard {
+    pub agent_id: String,
+    pub role: String,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub crew: Option<String>,
+    pub status: AgentStatus,
+    /// Unix seconds when this card was generated.
+    pub generated_at: u64,
+    /// Unix seconds when this card expires (`generated_at` + ttl).
+    pub expires_at: u64,
+    /// Bump per regeneration; later generation wins when merging sources.
+    #[serde(default)]
+    pub generation: u64,
+    /// Live facts: host, process, and when this process started.
+    #[serde(default)]
+    pub hostname: Option<String>,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub started_at: Option<u64>,
+    /// Local loopback services visible to this agent (from /proc/net/tcp,
+    /// mapped through ports/registry.tsv when present).
+    #[serde(default)]
+    pub services: Vec<String>,
+}
+
+impl AgentCard {
+    /// Build a fresh card for `agent_id`/`role` with live facts collected
+    /// now. Caller sets capabilities/crew/services explicitly for the
+    /// procedurally-generated variant used by `b00t agent announce`.
+    pub fn new(agent_id: impl Into<String>, role: impl Into<String>, ttl_secs: u64) -> Self {
+        let generated_at = now_unix_secs();
+        Self {
+            agent_id: agent_id.into(),
+            role: role.into(),
+            capabilities: Vec::new(),
+            crew: None,
+            status: AgentStatus::Online,
+            generated_at,
+            expires_at: generated_at.saturating_add(ttl_secs),
+            generation: 1,
+            hostname: Some(local_hostname()),
+            pid: Some(std::process::id()),
+            started_at: None,
+            services: Vec::new(),
+        }
+    }
+
+    /// True when the card must no longer be trusted at `now` (unix seconds).
+    pub fn is_expired(&self, now: u64) -> bool {
+        now >= self.expires_at
+    }
+
+    /// Refresh timestamps for re-announcement (bumps generation).
+    pub fn regenerate(&mut self, ttl_secs: u64) {
+        self.generated_at = now_unix_secs();
+        self.expires_at = self.generated_at.saturating_add(ttl_secs);
+        self.generation = self.generation.saturating_add(1);
+    }
+
+    /// Projection onto the historical registry type so existing consumers
+    /// (discover lists, availability checks) keep working unchanged.
+    pub fn to_metadata(&self) -> AgentMetadata {
+        AgentMetadata {
+            agent_id: self.agent_id.clone(),
+            agent_role: self.role.clone(),
+            capabilities: self.capabilities.clone(),
+            crew: self.crew.clone(),
+            status: self.status.clone(),
+            last_seen: self.generated_at,
+            load: 0.0,
+            specializations: HashMap::new(),
+            subtype: AgentSubtype::default(),
+        }
+    }
+}
+
+/// Result of a registry read that keeps "no live agents" distinct from
+/// "registry unreachable" — the honest-fallback and delegate-diagnostics
+/// layers need both halves.
+#[derive(Debug, Clone, Default)]
+pub struct RegistryReport {
+    /// Live agents: valid (unexpired) live cards plus fresh legacy entries.
+    pub live: Vec<AgentMetadata>,
+    /// Whether the shared Valkey was reachable for this read.
+    pub redis_ok: bool,
+    /// Redacted diagnostic when unreachable (endpoint host:port, no creds).
+    pub redis_error: Option<String>,
+}
+
+/// Local hostname without pulling in a new crate.
+pub fn local_hostname() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            std::env::var("HOSTNAME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "unknown".to_string())
+        })
+}
+
+/// Loopback listening services, parsed from /proc/net/tcp{,6} with no new
+/// dependencies. When `ports/registry.tsv` (in the cwd) or
+/// `$B00T_PORTS_REGISTRY` exists, matching numeric port fields are replaced
+/// by the row's first non-numeric field (service name).
+///
+/// TSV rows are interpreted leniently: any decimal field that equals a
+/// listening port maps that port to the row's first non-numeric field.
+pub fn listening_local_services() -> Vec<String> {
+    let mut ports: Vec<u16> = Vec::new();
+    for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let Ok(contents) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        for line in contents.lines().skip(1) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            // st is field 3 (0A = LISTEN); local_address is field 1.
+            if fields.len() < 4 || fields[3] != "0A" {
+                continue;
+            }
+            if let Some(port_hex) = fields[1].rsplit_once(':').map(|(_, p)| p) {
+                if let Ok(port) = u16::from_str_radix(port_hex, 16) {
+                    if !ports.contains(&port) {
+                        ports.push(port);
+                    }
+                }
+            }
+        }
+    }
+    let registry_path = std::env::var("B00T_PORTS_REGISTRY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new("ports/registry.tsv").to_string());
+    let rows: Vec<Vec<String>> = std::fs::read_to_string(&registry_path)
+        .map(|contents| {
+            contents
+                .lines()
+                .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+                .map(|l| {
+                    l.split('\t')
+                        .map(|f| f.trim().to_string())
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    ports
+        .into_iter()
+        .map(|port| {
+            for row in &rows {
+                if row
+                    .iter()
+                    .any(|f| f.parse::<u16>().map(|p| p == port).unwrap_or(false))
+                    && let Some(name) = row.iter().find(|f| f.parse::<u16>().is_err())
+                {
+                    return name.clone();
+                }
+            }
+            format!("port-{}", port)
+        })
+        .collect()
+}
+
 /// Agent coordinator handles all agent communication and coordination
 pub struct AgentCoordinator {
     redis: RedisComms,
@@ -240,7 +463,51 @@ impl AgentCoordinator {
 
         // Set up periodic presence updates
         self.start_presence_heartbeat().await?;
+
+        // Register the expiring live card and keep it fresh (REQ 1).
+        self.start_live_card_heartbeat().await?;
         self.listener_started = true;
+
+        Ok(())
+    }
+
+    /// Write this agent's live card and keep it fresh until the process dies.
+    ///
+    /// The card lives under its own key with an explicit TTL
+    /// (`SET … EX`), so a killed agent's liveness expires on its own instead
+    /// of rotting in a shared hash. TTL/heartbeat cadence come from
+    /// `B00T_AGENT_TTL_SECS` / `B00T_AGENT_HEARTBEAT_SECS`.
+    async fn start_live_card_heartbeat(&self) -> B00tResult<()> {
+        let redis = self.redis.clone();
+        let mut card = AgentCard::new(
+            self.agent_metadata.agent_id.clone(),
+            self.agent_metadata.agent_role.clone(),
+            agent_ttl_secs(),
+        );
+        card.capabilities = self.agent_metadata.capabilities.clone();
+        card.crew = self.agent_metadata.crew.clone();
+        let key = format!("{LIVE_AGENT_KEY_PREFIX}{}", card.agent_id);
+        let ttl = agent_ttl_secs();
+        let heartbeat = agent_heartbeat_secs();
+
+        tokio::spawn(async move {
+            // First beat immediately so `start()` implies "announced".
+            loop {
+                let json = match serde_json::to_string(&card) {
+                    Ok(j) => j,
+                    Err(e) => {
+                        error!("Failed to serialize live card: {e}");
+                        break;
+                    }
+                };
+                // SET key json EX ttl — expiry is the liveness contract.
+                if let Err(e) = redis.setex(&key, &json, ttl as usize) {
+                    warn!("Failed to refresh live card {key}: {e}");
+                }
+                tokio::time::sleep(Duration::from_secs(heartbeat)).await;
+                card.regenerate(ttl);
+            }
+        });
 
         Ok(())
     }
@@ -266,25 +533,122 @@ impl AgentCoordinator {
         Ok(())
     }
 
-    /// Discover other agents in the network
+    /// Discover other agents in the network.
+    ///
+    /// Live truth comes from per-agent expiring cards (`b00t:agents:live:*`,)
+    /// scanned with SCAN — never KEYS. The legacy shared hash is still read
+    /// for back-compat; entries older than the stale window are ignored and
+    /// lazily reaped. Errors from the registry surface here (see
+    /// [`Self::discover_agents_report`] for the never-error variant that also
+    /// explains unreachability).
     pub async fn discover_agents(&self) -> B00tResult<Vec<AgentMetadata>> {
-        // Get all agents from Redis hash
-        let agents_data = self.redis.hgetall("b00t:agents:registry")?;
-        let mut agents = Vec::new();
+        let report = self.discover_agents_report().await;
+        if let Some(err) = &report.redis_error
+            && report.live.is_empty()
+        {
+            // Preserve the old contract: callers that propagated the error
+            // keep seeing one when the registry is unreachable AND we have
+            // nothing to show.
+            anyhow::bail!("{err}");
+        }
+        Ok(report.live)
+    }
 
-        for (agent_id, metadata_json) in agents_data {
-            if agent_id != self.agent_metadata.agent_id {
-                if let Ok(metadata) = serde_json::from_str::<AgentMetadata>(&metadata_json) {
-                    // Filter out stale agents (haven't been seen in 5 minutes)
-                    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-                    if now - metadata.last_seen < 300 {
-                        agents.push(metadata);
+    /// Registry read that never errors: unreachable Valkey shows up as
+    /// `redis_ok: false` plus a redacted `redis_error`, empty `live`.
+    pub async fn discover_agents_report(&self) -> RegistryReport {
+        let now = now_unix_secs();
+        let mut report = RegistryReport::default();
+        let mut live_ids: Vec<String> = Vec::new();
+
+        // 1. Live per-agent cards (each with its own Redis TTL).
+        let scan_result = self
+            .redis
+            .scan(&format!("{LIVE_AGENT_KEY_PREFIX}*"))
+            .map_err(|e| format!("Redis registry unreachable at {}: {}", self.redis.endpoint(), e));
+        match scan_result {
+            Ok(keys) => {
+                report.redis_ok = true;
+                for key in keys {
+                    let agent_id = key.trim_start_matches(LIVE_AGENT_KEY_PREFIX).to_string();
+                    if agent_id.is_empty() || agent_id == self.agent_metadata.agent_id {
+                        continue;
                     }
+                    match self.redis.get(&key) {
+                        Ok(Some(json)) => {
+                            match serde_json::from_str::<AgentCard>(&json) {
+                                Ok(card) if !card.is_expired(now) => {
+                                    live_ids.push(agent_id);
+                                    report.live.push(card.to_metadata());
+                                }
+                                Ok(_) => {
+                                    // TTL handles removal; belt-and-braces for clock skew.
+                                    debug!("ignoring expired live card for {agent_id}");
+                                }
+                                Err(e) => {
+                                    warn!("unparseable live card for {agent_id}: {e}");
+                                }
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            warn!("failed to read live card {key}: {e}");
+                        }
+                    }
+                }
+            }
+            Err(msg) => {
+                report.redis_error = Some(msg);
+            }
+        }
+
+        // 2. Legacy hash for back-compat: fresh entries only, live cards win.
+        if report.redis_ok {
+            match self.redis.hgetall(LEGACY_REGISTRY_KEY) {
+                Ok(data) => {
+                    let mut stale_fields: Vec<String> = Vec::new();
+                    for (agent_id, metadata_json) in data {
+                        if agent_id == self.agent_metadata.agent_id {
+                            continue;
+                        }
+                        let fresh = match serde_json::from_str::<AgentMetadata>(&metadata_json) {
+                            Ok(metadata) => {
+                                let age = now.saturating_sub(metadata.last_seen);
+                                age < LEGACY_STALE_SECS
+                                    && !live_ids.iter().any(|id| id == &agent_id)
+                            }
+                            Err(_) => false,
+                        };
+                        if fresh {
+                            match serde_json::from_str::<AgentMetadata>(&metadata_json) {
+                                Ok(metadata) => report.live.push(metadata),
+                                Err(_) => stale_fields.push(agent_id),
+                            }
+                        } else {
+                            stale_fields.push(agent_id);
+                        }
+                    }
+                    // Lazy reap: stale entries are deleted as we see them.
+                    for field in stale_fields {
+                        if let Err(e) = self.redis.hdel(LEGACY_REGISTRY_KEY, &field) {
+                            warn!("failed to reap stale legacy entry {field}: {e}");
+                        } else {
+                            debug!("reaped stale legacy registry entry {field}");
+                        }
+                    }
+                }
+                Err(e) => {
+                    report.redis_ok = false;
+                    report.redis_error = Some(format!(
+                        "Redis registry unreachable at {}: {}",
+                        self.redis.endpoint(),
+                        e
+                    ));
                 }
             }
         }
 
-        Ok(agents)
+        report
     }
 
     /// Check if a specific worker agent is available and responsive
@@ -331,16 +695,42 @@ impl AgentCoordinator {
         blocking: bool,
         approval: Option<ApprovalGate>,
     ) -> B00tResult<Option<TaskCompletion>> {
-        // Verify worker exists before delegating
-        let available = self.is_worker_available(worker_id).await?;
-        if !available {
-            let list = match self.discover_agents().await {
-                Ok(agents) if !agents.is_empty() => agents.iter().map(|a| a.agent_id.clone()).collect::<Vec<_>>().join(", "),
-                _ => "none".to_string(),
+        // Verify worker exists before delegating — with an honest taxonomy of
+        // WHY it isn't available (REQ 4): unreachable registry vs declared-
+        // but-not-announcing vs unknown id.
+        let report = self.discover_agents_report().await;
+        if !report
+            .live
+            .iter()
+            .any(|a| a.agent_id == worker_id && a.status == AgentStatus::Online)
+        {
+            let list = if report.live.is_empty() {
+                "none".to_string()
+            } else {
+                report
+                    .live
+                    .iter()
+                    .map(|a| a.agent_id.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let known_offline = report
+                .live
+                .iter()
+                .any(|a| a.agent_id == worker_id);
+            let reason = if !report.redis_ok {
+                format!(
+                    "shared registry unreachable ({}) — liveness cannot be confirmed",
+                    report.redis_error.as_deref().unwrap_or("unknown error")
+                )
+            } else if known_offline {
+                "agent is registered but not announcing as live/online".to_string()
+            } else {
+                "no agent with that ID is registered or announcing".to_string()
             };
             anyhow::bail!(
-                "worker '{}' is not available — no agent with that ID registered or agent is offline. \
-                 Available agents: {}",
+                "worker '{}' is not available — {reason}. \
+                 Live agents: {}",
                 worker_id, list
             );
         }
@@ -1335,5 +1725,137 @@ mod tests {
         };
 
         assert!(!message_matches_filter(&message, "fung1", &filter));
+    }
+
+    // ── REQ 1/5: expiring liveness semantics ──
+
+    #[test]
+    fn test_agent_card_expiry_with_injected_now() {
+        // Injected `now` — expiry math must not depend on wall clock.
+        let card = AgentCard::new("ttl-test-agent", "worker", 30);
+        let gen_at = card.generated_at;
+        assert_eq!(card.expires_at, gen_at + 30);
+        assert!(!card.is_expired(gen_at), "fresh card must be live");
+        assert!(
+            !card.is_expired(gen_at + 29),
+            "one second before expiry must be live"
+        );
+        assert!(
+            card.is_expired(card.expires_at),
+            "expiry instant itself must be expired (>= semantics)"
+        );
+        assert!(card.is_expired(gen_at + 31));
+
+        // Regeneration bumps generation and re-stamps timestamps.
+        let g0 = card.generation;
+        card.regenerate(30);
+        assert_eq!(card.generation, g0 + 1);
+        assert!(!card.is_expired(card.generated_at));
+        assert_eq!(card.status, AgentStatus::Online);
+
+        // Card survives a serde round-trip unchanged (that is what lives in Redis).
+        let json = serde_json::to_string(&card).unwrap();
+        let back: AgentCard = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.agent_id, card.agent_id);
+        assert_eq!(back.expires_at, card.expires_at);
+        assert_eq!(back.generation, card.generation);
+
+        // Projection keeps discover/delegate consumers working.
+        let meta = card.to_metadata();
+        assert_eq!(meta.agent_id, "ttl-test-agent");
+        assert_eq!(meta.status, AgentStatus::Online);
+        assert_eq!(meta.last_seen, card.generated_at);
+    }
+
+    #[test]
+    fn test_env_secs_helper_defaults_and_parse() {
+        // A var that is certainly unset must fall back; no env mutation needed.
+        assert_eq!(env_secs("B00T_TEST_DEFINITELY_UNSET_VAR_XYZ", 45), 45);
+        // A malformed value must also fall back rather than panic.
+        unsafe { std::env::set_var("B00T_TEST_ENV_SECS_BAD", "not-a-number") };
+        assert_eq!(env_secs("B00T_TEST_ENV_SECS_BAD", 15), 15);
+    }
+
+    /// REQ 1 live behaviour: legacy stale entries are ignored (and lazily
+    /// reaped) while live per-agent cards drive `discover_agents_report`.
+    /// Skips cleanly when no Redis is reachable (mirrors redis.rs tests).
+    #[tokio::test]
+    async fn test_discover_agents_report_legacy_reap_and_live_cards() {
+        let comms = RedisComms::new(RedisConfig::default(), "test-discover".to_string()).unwrap();
+        if !comms.is_available() {
+            eprintln!("skipping: no Redis reachable in this environment");
+            return;
+        }
+
+        // Seed: one fresh + one stale legacy entry, one live card.
+        let now = now_unix_secs();
+        let fresh_meta = AgentMetadata {
+            agent_id: "test-legacy-fresh".to_string(),
+            agent_role: "worker".to_string(),
+            capabilities: vec![],
+            crew: None,
+            status: AgentStatus::Online,
+            last_seen: now,
+            load: 0.0,
+            specializations: HashMap::new(),
+            subtype: Default::default(),
+        };
+        let stale_meta = AgentMetadata {
+            last_seen: now.saturating_sub(LEGACY_STALE_SECS + 60),
+            ..fresh_meta.clone()
+        };
+        let _ = comms.hset(
+            LEGACY_REGISTRY_KEY,
+            "test-legacy-fresh",
+            &serde_json::to_string(&fresh_meta).unwrap(),
+        );
+        let _ = comms.hset(
+            LEGACY_REGISTRY_KEY,
+            "test-legacy-stale",
+            &serde_json::to_string(&stale_meta).unwrap(),
+        );
+        let card = AgentCard::new("test-live-card", "worker", DEFAULT_AGENT_TTL_SECS);
+        let _ = comms.setex(
+            &format!("{LIVE_AGENT_KEY_PREFIX}test-live-card"),
+            &serde_json::to_string(&card).unwrap(),
+            DEFAULT_AGENT_TTL_SECS as usize,
+        );
+
+        let metadata = AgentMetadata {
+            agent_id: "test-coordinator".to_string(),
+            agent_role: "test".to_string(),
+            capabilities: vec![],
+            crew: None,
+            status: AgentStatus::Online,
+            last_seen: now,
+            load: 0.0,
+            specializations: HashMap::new(),
+            subtype: Default::default(),
+        };
+        let coordinator = AgentCoordinator::new(
+            RedisComms::new(RedisConfig::default(), "test-coordinator".to_string()).unwrap(),
+            metadata,
+        );
+        let report = coordinator.discover_agents_report().await;
+        assert!(report.redis_ok, "shared registry must be reachable here");
+        assert!(report.redis_error.is_none());
+        let ids: Vec<&str> = report.live.iter().map(|a| a.agent_id.as_str()).collect();
+        assert!(ids.contains(&"test-legacy-fresh"), "fresh legacy entry is live");
+        assert!(ids.contains(&"test-live-card"), "live card is live");
+        assert!(
+            !ids.contains(&"test-legacy-stale"),
+            "stale legacy entry must never surface as live"
+        );
+
+        // Lazy reap: the stale field must be gone from the hash now.
+        let remaining = comms.hgetall(LEGACY_REGISTRY_KEY).unwrap_or_default();
+        assert!(
+            !remaining.contains_key("test-legacy-stale"),
+            "stale legacy entry must be lazily HDEL'd"
+        );
+
+        // Cleanup so repeat runs stay clean.
+        let _ = comms.hdel(LEGACY_REGISTRY_KEY, "test-legacy-fresh");
+        let _ = comms.del(&format!("{LIVE_AGENT_KEY_PREFIX}test-live-card"));
     }
 }

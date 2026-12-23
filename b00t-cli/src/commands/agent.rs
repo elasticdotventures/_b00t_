@@ -8,14 +8,16 @@ use crate::governance::GovernanceRuntime;
 use anyhow::Result;
 use b00t_c0re_lib::AgentManager;
 use b00t_c0re_lib::agent_coordination::{
-    AgentCoordinator, AgentMetadata, MessageFilter, RequestUrgency, TaskCompletionStatus,
-    TaskPriority,
+    AgentCard, AgentCoordinator, AgentMetadata, MessageFilter, RequestUrgency,
+    TaskCompletionStatus, TaskPriority, LIVE_AGENT_KEY_PREFIX, agent_heartbeat_secs,
+    agent_ttl_secs, listening_local_services, local_hostname,
 };
 use b00t_c0re_lib::redis::{AgentStatus, RedisComms, RedisConfig};
 use clap::Parser;
 use std::collections::{BTreeMap, HashMap};
+use std::net::UdpSocket;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Agent management and coordination commands
 #[derive(Parser, Clone)]
@@ -33,6 +35,47 @@ pub enum AgentCommands {
 
         #[arg(long, help = "Output in JSON format")]
         json: bool,
+
+        #[arg(
+            long,
+            help = "Live sources only — suppress the declared (not running) fallback"
+        )]
+        live: bool,
+
+        #[arg(
+            long,
+            help = "Also passively listen for LAN gossip announces for N seconds"
+        )]
+        gossip_listen_secs: Option<u64>,
+    },
+
+    #[clap(
+        about = "Announce this process as a live agent (expiring card, heartbeat until killed)"
+    )]
+    Announce {
+        #[arg(long, help = "Agent ID (default: <hostname>-<role>)")]
+        id: Option<String>,
+
+        #[arg(long, help = "Role advertised (default: worker)")]
+        role: Option<String>,
+
+        #[arg(
+            long,
+            help = "Capabilities, comma-separated (default: installed role capabilities)"
+        )]
+        skills: Option<String>,
+
+        #[arg(long, help = "Card TTL in seconds (default: B00T_AGENT_TTL_SECS or 45)")]
+        ttl: Option<u64>,
+
+        #[arg(long, help = "Write one card and exit (no heartbeat loop)")]
+        once: bool,
+
+        #[arg(
+            long,
+            help = "Also publish an HMAC-signed card to the LAN gossip cache"
+        )]
+        gossip: bool,
     },
 
     #[clap(about = "List registered worker agents")]
@@ -289,7 +332,18 @@ pub async fn handle_agent_command(cmd: AgentCommands) -> Result<()> {
             crew,
             capabilities,
             json,
-        } => handle_discover(role, crew, capabilities, json).await,
+            live,
+            gossip_listen_secs,
+        } => handle_discover(role, crew, capabilities, json, live, gossip_listen_secs).await,
+
+        AgentCommands::Announce {
+            id,
+            role,
+            skills,
+            ttl,
+            once,
+            gossip,
+        } => handle_announce(id, role, skills, ttl, once, gossip).await,
 
         AgentCommands::Workers { json } => handle_workers(json).await,
 
@@ -415,7 +469,7 @@ pub async fn handle_agent_command(cmd: AgentCommands) -> Result<()> {
 }
 
 async fn handle_workers(json: bool) -> Result<()> {
-    let config = RedisConfig::default();
+    let config = RedisConfig::from_env_or_default();
     let redis = RedisComms::new(config, "cli-workers".into())?;
 
     let metadata = AgentMetadata {
@@ -431,51 +485,75 @@ async fn handle_workers(json: bool) -> Result<()> {
     };
 
     let coordinator = AgentCoordinator::new(redis, metadata);
-    // Kaizen: same Redis-connection-error fallback as handle_discover()/
-    // handle_capability() (issue #83) — `agent workers` hit the identical
-    // bare-`?` bug, bailing before the local `_b00t_/*.agent.toml` fallback
-    // below ever ran.
-    let mut agents = match coordinator.discover_agents().await {
-        Ok(agents) => agents,
-        Err(e) => {
-            eprintln!("⚠️  Redis unavailable ({e}); using local _b00t_/*.agent.toml");
-            Vec::new()
-        }
-    };
 
-    // Kaizen: Redis empty → surface locally-defined agents.
-    if agents.is_empty() {
-        agents = discover_local_agents();
+    // REQ 3 (honest fallback): live cards from the shared registry; the
+    // declared-file fallback is labelled `declared (not running)` and
+    // carries status Offline — never a false "Online" (issue #83 fallback
+    // preserved: registry unreachable → local _b00t_/*.agent.toml).
+    let report = coordinator.discover_agents_report().await;
+    if let Some(err) = &report.redis_error {
+        eprintln!("⚠️  {err}");
+    }
+    let mut entries: Vec<(AgentMetadata, bool)> =
+        report.live.into_iter().map(|a| (a, false)).collect();
+    let mut declared = 0usize;
+    if entries.is_empty() {
+        for mut agent in discover_local_agents() {
+            agent.status = AgentStatus::Offline;
+            entries.push((agent, true));
+            declared += 1;
+        }
     }
 
     if json {
+        let agents: Vec<AgentMetadata> = entries.into_iter().map(|(a, _)| a).collect();
         println!("{}", serde_json::to_string_pretty(&agents)?);
-    } else if agents.is_empty() {
+    } else if entries.is_empty() {
         println!("No worker agents registered.");
-        println!("To register a worker: b00t agent workers --register");
+        println!("To register a worker: b00t agent announce --id <id>");
     } else {
-        println!("Registered workers ({})\n", agents.len());
-        for agent in &agents {
+        println!(
+            "Registered workers ({}) — {} live, {} declared (not running)\n",
+            entries.len(),
+            entries.len() - declared,
+            declared
+        );
+        for (agent, is_declared) in &entries {
             let caps = if agent.capabilities.is_empty() {
                 "none".to_string()
             } else {
                 agent.capabilities.join(", ")
             };
+            let label = if *is_declared {
+                "  (declared (not running))"
+            } else {
+                ""
+            };
             println!(
-                "  {:<20} role={:<12} status={} caps=[{}]",
+                "  {:<20} role={:<12} status={} caps=[{}]{label}",
                 agent.agent_id, agent.agent_role, agent.status, caps
+            );
+        }
+        if declared > 0 {
+            eprintln!(
+                "hint: declared agents are not announcing — `b00t agent announce --id <id>` makes them live"
             );
         }
     }
     Ok(())
 }
 
-/// Fallback agent discovery from the local filesystem when the Redis-backed
-/// registry is unavailable (no broker, or no agents registered).
+/// Fallback agent discovery from the local filesystem when the live
+/// registry is unavailable or empty (no broker, or no agents announcing).
 ///
 /// Scans `_b00t_/*.agent.toml` in the current dir and `~/.b00t/_b00t_/*.agent.toml`,
 /// parsing each `[b00t]`/`[b00t.agent]` table into an `AgentMetadata`. This makes
 /// `b00t agent discover` useful offline instead of silently returning zero agents.
+///
+/// REQ 3: declared files are a *declaration*, not liveness. Callers must
+/// label these `declared (not running)` and keep them out of worker
+/// availability — hence the default status is Offline (the old false
+/// "Online" here was the bug the owner flagged).
 fn discover_local_agents() -> Vec<AgentMetadata> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -546,7 +624,7 @@ fn discover_local_agents() -> Vec<AgentMetadata> {
                 agent_role,
                 capabilities,
                 crew,
-                status: AgentStatus::Online,
+                status: AgentStatus::Offline,
                 last_seen: now,
                 load: 0.0,
                 specializations: HashMap::new(),
@@ -557,13 +635,31 @@ fn discover_local_agents() -> Vec<AgentMetadata> {
     out
 }
 
+/// One entry in a merged discovery result: the agent plus provenance.
+///
+/// REQ 7c: sources are merged (redis-ttl live cards, lan-gossip, declared
+/// files) and deduped by agent_id — redis live wins (it is SET-EX'd fresh on
+/// every heartbeat), gossip fills the gaps, and declared files only appear
+/// when nothing live did, labelled `declared (not running)`.
+#[derive(Debug, Clone, serde::Serialize)]
+struct DiscoveredEntry {
+    #[serde(flatten)]
+    agent: AgentMetadata,
+    /// Which source(s) reported this agent, in merge order.
+    sources: Vec<String>,
+    /// True when at least one live source is announcing it right now.
+    live: bool,
+}
+
 async fn handle_discover(
     role: Option<String>,
     crew: Option<String>,
     capabilities: Option<String>,
     json: bool,
+    live_only: bool,
+    gossip_listen_secs: Option<u64>,
 ) -> Result<()> {
-    let config = RedisConfig::default();
+    let config = RedisConfig::from_env_or_default();
     let redis = RedisComms::new(config, "cli-discover".into())?;
 
     let metadata = AgentMetadata {
@@ -579,54 +675,101 @@ async fn handle_discover(
     };
 
     let coordinator = AgentCoordinator::new(redis, metadata);
-    // Kaizen: a Redis connection failure (broker down/unreachable) must fall
-    // back the same as an empty-but-successful response — otherwise `?` bails
-    // out before the local `_b00t_/*.agent.toml` fallback below ever runs.
-    let mut agents = match coordinator.discover_agents().await {
-        Ok(agents) => agents,
-        Err(e) => {
-            eprintln!("⚠️  Redis unavailable ({e}); using local _b00t_/*.agent.toml");
-            Vec::new()
-        }
-    };
-    let from_redis = !agents.is_empty();
+    let report = coordinator.discover_agents_report().await;
+    if let Some(err) = &report.redis_error {
+        // REQ 4: say exactly what broke, endpoint redacted to host:port.
+        eprintln!("⚠️  shared registry unreachable: {err}");
+    }
 
-    // Kaizen: Redis registry empty/unavailable → fall back to locally-defined
-    // agents so `discover` is useful offline instead of returning zero.
-    if agents.is_empty() {
-        agents = discover_local_agents();
-        if !agents.is_empty() {
-            eprintln!(
-                "⚠️  Redis agent registry empty/unavailable — discovered {} local agent(s) from _b00t_/*.agent.toml",
-                agents.len()
+    let mut entries: BTreeMap<String, DiscoveredEntry> = BTreeMap::new();
+    for meta in report.live {
+        entries.insert(
+            meta.agent_id.clone(),
+            DiscoveredEntry {
+                sources: vec!["redis-ttl".to_string()],
+                live: true,
+                agent: meta,
+            },
+        );
+    }
+
+    // LAN gossip (REQ 7c): merge the signed-card cache and, optionally,
+    // passively listen for announces. Verification is mandatory: without a
+    // loadable hive key, gossip cards are refused rather than shown.
+    let hive_key = load_hive_key_for_gossip();
+    let mut gossip_cards = read_gossip_cache(hive_key.as_deref());
+    if let Some(secs) = gossip_listen_secs.filter(|s| *s > 0) {
+        gossip_cards.extend(listen_gossip_announces(secs, hive_key.as_deref()));
+    }
+    for card in gossip_cards {
+        if !gossip_card_url_allowed(&card) {
+            continue;
+        }
+        let meta = card.to_metadata();
+        match entries.get_mut(&meta.agent_id) {
+            Some(entry) => {
+                if !entry.sources.iter().any(|s| s == "lan-gossip") {
+                    entry.sources.push("lan-gossip".to_string());
+                }
+            }
+            None => {
+                entries.insert(
+                    meta.agent_id.clone(),
+                    DiscoveredEntry {
+                        sources: vec!["lan-gossip".to_string()],
+                        live: true,
+                        agent: meta,
+                    },
+                );
+            }
+        }
+    }
+
+    // REQ 3 (honest fallback): declared files fill the result only when no
+    // live source produced anything — and never with --live.
+    if entries.is_empty() && !live_only {
+        for meta in discover_local_agents() {
+            entries.insert(
+                meta.agent_id.clone(),
+                DiscoveredEntry {
+                    sources: vec!["declared".to_string()],
+                    live: false,
+                    agent: meta,
+                },
             );
         }
     }
 
     // Apply filters
     if let Some(role_filter) = role {
-        agents.retain(|a| a.agent_role == role_filter);
+        entries.retain(|_, e| e.agent.agent_role == role_filter);
     }
-
     if let Some(crew_filter) = crew {
-        agents.retain(|a| a.crew.as_ref() == Some(&crew_filter));
+        entries.retain(|_, e| e.agent.crew.as_ref() == Some(&crew_filter));
     }
-
     if let Some(caps) = capabilities {
         let required: Vec<_> = caps.split(',').map(|s| s.trim()).collect();
-        agents.retain(|a| {
+        entries.retain(|_, e| {
             required
                 .iter()
-                .all(|c| a.capabilities.contains(&c.to_string()))
+                .all(|c| e.agent.capabilities.contains(&c.to_string()))
         });
     }
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&agents)?);
+        let list: Vec<DiscoveredEntry> = entries.into_values().collect();
+        println!("{}", serde_json::to_string_pretty(&list)?);
     } else {
-        let source = if from_redis { "" } else { "local " };
-        println!("📡 Discovered {} {}agent(s):\n", agents.len(), source);
-        for agent in agents {
+        let live_count = entries.values().filter(|e| e.live).count();
+        let declared_count = entries.len() - live_count;
+        println!(
+            "📡 Discovered {} agent(s) — {} live, {} declared (not running):\n",
+            entries.len(),
+            live_count,
+            declared_count
+        );
+        for entry in entries.values() {
+            let agent = &entry.agent;
             let subtype_label = if agent.subtype.is_known() {
                 format!(" [{}]", agent.subtype.label())
             } else {
@@ -637,19 +780,548 @@ async fn handle_discover(
                 agent.agent_id, subtype_label, agent.agent_role
             );
             println!("   Skills: {}", agent.capabilities.join(", "));
-            if let Some(crew) = agent.crew {
-                println!("   Crew: {}", crew);
+            if let Some(crew) = &agent.crew {
+                println!("   Crew: {crew}");
             }
-            println!("   Status: {:?}", agent.status);
+            if entry.live {
+                println!("   Status: {:?}", agent.status);
+            } else {
+                println!("   Status: Offline — declared (not running)");
+            }
+            println!("   Source(s): {}", entry.sources.join(", "));
             println!();
+        }
+        if declared_count > 0 {
+            eprintln!(
+                "hint: declared agents are not announcing — `b00t agent announce --id <id>` makes them live"
+            );
         }
     }
 
     Ok(())
 }
 
+// ════════════════════════════════════════════════════════════════════════
+// REQ 2 — procedurally generated, expiring liveness announcement
+// ════════════════════════════════════════════════════════════════════════
+
+/// Build the announce card from live facts (pure — testable).
+fn build_announce_card(agent_id: &str, role: &str, capabilities: Vec<String>, ttl: u64) -> AgentCard {
+    let mut card = AgentCard::new(agent_id, role, ttl);
+    card.capabilities = capabilities;
+    card.services = listening_local_services();
+    card
+}
+
+/// Skills actually installed for `role` (from the role datum's capability
+/// checks), never a hand-maintained list — the card must reflect what this
+/// machine can do now.
+fn installed_role_skills(role: &str) -> Vec<String> {
+    let Ok(value) = crate::whoami::role_capabilities_json(".", role) else {
+        return Vec::new();
+    };
+    let Some(arr) = value.as_array() else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter(|c| c.get("status").and_then(|s| s.as_str()) == Some("ready"))
+        .filter_map(|c| c.get("reference").and_then(|r| r.as_str()))
+        .map(|s| s.to_string())
+        .collect()
+}
+
+async fn handle_announce(
+    id: Option<String>,
+    role: Option<String>,
+    skills: Option<String>,
+    ttl: Option<u64>,
+    once: bool,
+    gossip: bool,
+) -> Result<()> {
+    let ttl = ttl.unwrap_or_else(agent_ttl_secs).max(1);
+    let heartbeat = agent_heartbeat_secs().min(ttl.saturating_sub(1).max(1));
+    let role = role
+        .or_else(|| std::env::var("B00T_AGENT_ROLE").ok().filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| "worker".to_string());
+    let agent_id = id.unwrap_or_else(|| format!("{}-{}", local_hostname(), role));
+
+    let capabilities: Vec<String> = match skills {
+        Some(s) => s
+            .split(',')
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect(),
+        None => installed_role_skills(&role),
+    };
+
+    let mut card = build_announce_card(&agent_id, &role, capabilities, ttl);
+
+    let config = RedisConfig::from_env_or_default();
+    let redis = RedisComms::new(config, agent_id.clone())?;
+    let endpoint = redis.endpoint();
+    let live_key = format!("{LIVE_AGENT_KEY_PREFIX}{agent_id}");
+
+    if gossip {
+        // Fail fast on a missing/loose hive key — never announce a card the
+        // LAN cannot trust.
+        publish_gossip_presence(&card)?;
+    }
+
+    let mut beats: u64 = 0;
+    loop {
+        let json = serde_json::to_string(&card)?;
+        match redis.setex(&live_key, &json, ttl as usize) {
+            Ok(()) => {
+                beats += 1;
+                if beats == 1 {
+                    println!(
+                        "📡 announced {agent_id} (ttl {ttl}s, heartbeat {heartbeat}s) → {live_key} @ {endpoint}"
+                    );
+                }
+            }
+            Err(e) => {
+                // Keep the card honest: a failed beat means the key simply
+                // won't be refreshed and will expire — say so, retry on beat.
+                eprintln!("⚠️  failed to refresh live card {live_key} @ {endpoint}: {e}");
+            }
+        }
+        if gossip && beats > 0 {
+            if let Err(e) = publish_gossip_presence(&card) {
+                eprintln!("⚠️  gossip publish failed: {e}");
+            }
+        }
+        if once {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(heartbeat)).await;
+        card.regenerate(ttl);
+    }
+    Ok(())
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// REQ 7c — LAN gossip integration in the CLI (read-side)
+//
+// The b00t-cli crate cannot depend on b00t-a2a (Cargo.lock is frozen for
+// --locked CI), so the wire format, canonical signing string, and
+// validation rules are mirrored here. They MUST stay byte-compatible with
+// b00t-a2a::lan_gossip — the signing string lives in both files.
+// ════════════════════════════════════════════════════════════════════════
+
+/// Wire shape of a gossiped card (mirror of b00t_a2a::lan_gossip::LanCard).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct GossipCardWire {
+    pub agent_id: String,
+    pub role: String,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    pub card_url: String,
+    pub generated_at: u64,
+    pub expires_at: u64,
+    #[serde(default)]
+    pub generation: u64,
+    /// hex HMAC-SHA256 over `canonical()` with the shared hive key.
+    #[serde(default)]
+    pub sig: String,
+}
+
+impl GossipCardWire {
+    fn is_expired(&self, now: u64) -> bool {
+        now >= self.expires_at
+    }
+
+    /// Must match `b00t_a2a::lan_gossip::LanCard::canonical_string` exactly:
+    /// fixed version tag + \n-joined fields, skills sorted.
+    fn canonical(&self) -> String {
+        let mut skills = self.skills.clone();
+        skills.sort();
+        format!(
+            "b00t-lan-card-v1\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            self.agent_id,
+            self.role,
+            skills.join(","),
+            self.card_url,
+            self.generated_at,
+            self.expires_at,
+            self.generation
+        )
+    }
+
+    fn sign(&mut self, key: &[u8]) {
+        self.sig = gossip_hmac_hex(key, self.canonical().as_bytes());
+    }
+
+    fn verify(&self, key: &[u8]) -> bool {
+        !self.sig.is_empty()
+            && constant_time_eq_hex(
+                &gossip_hmac_hex(key, self.canonical().as_bytes()),
+                &self.sig,
+            )
+    }
+
+    fn to_metadata(&self) -> AgentMetadata {
+        AgentMetadata {
+            agent_id: self.agent_id.clone(),
+            agent_role: self.role.clone(),
+            capabilities: self.skills.clone(),
+            crew: None,
+            status: AgentStatus::Online,
+            last_seen: self.generated_at,
+            load: 0.0,
+            specializations: HashMap::new(),
+            subtype: Default::default(),
+        }
+    }
+}
+
+fn constant_time_eq_hex(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.bytes().zip(b.bytes()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// HMAC-SHA256, RFC 2104 — mirrors b00t_a2a::lan_gossip::hmac_sha256.
+fn gossip_hmac_hex(key: &[u8], msg: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    const BLOCK: usize = 64;
+    let mut k = [0u8; BLOCK];
+    let k = if key.len() > BLOCK {
+        let digest = Sha256::digest(key);
+        k[..32].copy_from_slice(&digest);
+        &k[..32]
+    } else {
+        k[..key.len()].copy_from_slice(key);
+        key
+    };
+    let mut ipad = [0x36u8; BLOCK];
+    let mut opad = [0x5cu8; BLOCK];
+    for i in 0..k.len() {
+        ipad[i + BLOCK - k.len()] = k[i] ^ 0x36;
+        opad[i + BLOCK - k.len()] = k[i] ^ 0x5c;
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(msg);
+    let inner_hash = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    hex::encode(outer.finalize())
+}
+
+fn hive_key_path_for_gossip() -> PathBuf {
+    if let Ok(p) = std::env::var("B00T_HIVE_KEY_FILE") {
+        if !p.is_empty() {
+            return PathBuf::from(p);
+        }
+    }
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".config")
+        .join("b00t")
+        .join("hive.key")
+}
+
+/// Load the shared hive key. Refuses group/world-readable files; never logs
+/// key material. Returns None (with a stderr note) when unusable.
+fn load_hive_key_for_gossip() -> Option<Vec<u8>> {
+    load_hive_key_for_gossip_with_path(&hive_key_path_for_gossip())
+}
+
+fn load_hive_key_for_gossip_with_path(path: &std::path::Path) -> Option<Vec<u8>> {
+    let Ok(meta) = std::fs::metadata(path) else {
+        eprintln!(
+            "note: no hive key at {} — LAN gossip cards refused (provision: openssl rand -hex 32 > {} && chmod 600 {})",
+            path.display(),
+            path.display(),
+            path.display()
+        );
+        return None;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.mode() & 0o077 != 0 {
+            eprintln!(
+                "refusing hive key {} — group/world readable (chmod 600 {})",
+                path.display(),
+                path.display()
+            );
+            return None;
+        }
+    }
+    let raw = std::fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&raw);
+    let trimmed = text.trim();
+    if trimmed.len() == 64 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+        hex::decode(trimmed).ok()
+    } else if raw.len() >= 32 {
+        Some(raw[..32].to_vec())
+    } else {
+        eprintln!("hive key {} is malformed (want 64 hex chars or ≥32 raw bytes)", path.display());
+        None
+    }
+}
+
+fn gossip_cache_dir() -> PathBuf {
+    if let Ok(p) = std::env::var("B00T_GOSSIP_CACHE") {
+        if !p.is_empty() {
+            return PathBuf::from(p);
+        }
+    }
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".config")
+        .join("b00t")
+        .join("gossip-cards")
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Read cached gossip cards; expired cards dropped, cards failing HMAC
+/// verification dropped (and counted). With no hive key, all cards are
+/// refused — unverified presence must never masquerade as live.
+fn read_gossip_cache(key: Option<&[u8]>) -> Vec<GossipCardWire> {
+    let dir = gossip_cache_dir();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let now = now_unix();
+    let mut out = Vec::new();
+    let mut invalid = 0;
+    let mut expired = 0;
+    let mut unverified = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(card) = serde_json::from_str::<GossipCardWire>(&content) else {
+            continue;
+        };
+        if card.is_expired(now) {
+            expired += 1;
+            continue;
+        }
+        match key {
+            Some(k) if card.verify(k) => out.push(card),
+            Some(_) => invalid += 1,
+            None => unverified += 1,
+        }
+    }
+    if invalid > 0 {
+        eprintln!("gossip: dropped {invalid} invalid signature(s) from cache");
+    }
+    if expired > 0 {
+        eprintln!("gossip: dropped {expired} expired card(s) from cache");
+    }
+    if unverified > 0 {
+        eprintln!(
+            "gossip: refused {unverified} card(s) — no hive key to verify against ({})",
+            hive_key_path_for_gossip().display()
+        );
+    }
+    out.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
+    out
+}
+
+/// Sign and cache our own card for LAN gossip readers (announce --gossip).
+fn publish_gossip_presence(card: &AgentCard) -> Result<()> {
+    let key = load_hive_key_for_gossip()
+        .ok_or_else(|| anyhow::anyhow!("hive key unavailable — cannot gossip (see stderr note)"))?;
+    let mut wire = GossipCardWire {
+        agent_id: card.agent_id.clone(),
+        role: card.role.clone(),
+        skills: card.capabilities.clone(),
+        card_url: "http://127.0.0.1:7878/".to_string(),
+        generated_at: card.generated_at,
+        expires_at: card.expires_at,
+        generation: card.generation,
+        sig: String::new(),
+    };
+    wire.sign(&key);
+    let dir = gossip_cache_dir();
+    std::fs::create_dir_all(&dir)?;
+    let final_path = dir.join(format!("{}.json", wire.agent_id));
+    let tmp = dir.join(format!("{}.json.tmp", wire.agent_id));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&wire)?)?;
+    std::fs::rename(&tmp, &final_path)?;
+    Ok(())
+}
+
+/// card_url guard (mirror of the a2a node): scheme http/https, host must be
+/// a private-LAN literal or an explicitly allowlisted name.
+fn gossip_card_url_allowed(card: &GossipCardWire) -> bool {
+    let url = card.card_url.trim();
+    let rest = match url.strip_prefix("http://").or_else(|| url.strip_prefix("https://")) {
+        Some(r) => r,
+        None => return false,
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = match authority.rsplit_once('@') {
+        Some((_, h)) => h,
+        None => authority,
+    };
+    let host = match host_port.strip_prefix('[') {
+        Some(inner) => match inner.split_once(']') {
+            Some((h, _)) => h.to_string(),
+            None => return false,
+        },
+        None => host_port
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_string(),
+    };
+    if host.is_empty() {
+        return false;
+    }
+    if is_private_host_literal(&host) {
+        return true;
+    }
+    let allowed: Vec<String> = std::env::var("B00T_GOSSIP_ALLOW_HOSTS")
+        .map(|v| {
+            v.split(',')
+                .map(|s| s.trim().trim_end_matches('.').to_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let host_lc = host.to_lowercase();
+    allowed.iter().any(|a| {
+        host_lc == *a
+            || host_lc
+                .strip_suffix(a.as_str())
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    })
+}
+
+fn is_private_host_literal(host: &str) -> bool {
+    if let Ok(v4) = host.parse::<std::net::Ipv4Addr>() {
+        let octets = v4.octets();
+        // RFC1918 + loopback + CGNAT 100.64.0.0/10 — public literals are
+        // never allowed (SSRF guard).
+        return v4.is_loopback()
+            || octets[0] == 10
+            || (octets[0] == 172 && (16..=31).contains(&octets[1]))
+            || (octets[0] == 192 && octets[1] == 168)
+            || (octets[0] == 100 && (64..=127).contains(&octets[1]));
+    }
+    if let Ok(v6) = host.parse::<std::net::Ipv6Addr>() {
+        return v6.is_loopback() || v6.is_unicate_link_local() || v6.is_unicate_unique_local();
+    }
+    false
+}
+
+/// Passive one-shot listen for LAN gossip announces (discover
+/// --gossip-listen-secs). Read-only: heard cards are merged into this run's
+/// output only, never written to the repo or the cache. Multicast is
+/// best-effort; unicast announces to our ephemeral port still arrive for
+/// nodes that target us specifically.
+fn listen_gossip_announces(secs: u64, key: Option<&[u8]>) -> Vec<GossipCardWire> {
+    let group: std::net::Ipv4Addr = std::env::var("B00T_GOSSIP_GROUP")
+        .ok()
+        .and_then(|g| g.parse().ok())
+        .unwrap_or_else(|| "239.255.42.99".parse().expect("valid ipv4"));
+    let port: u16 = std::env::var("B00T_GOSSIP_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(42999);
+
+    // Pick the egress interface by routing probe (same trick as the a2a
+    // node); fall back to loopback so the command never hard-fails.
+    let iface = UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| {
+            s.connect((group, port))?;
+            Ok(s.local_addr()?)
+        })
+        .map(|a| a.ip())
+        .unwrap_or_else(|_| "127.0.0.1".parse().unwrap());
+    let Ok(sock) = UdpSocket::bind((iface, port)) else {
+        eprintln!("gossip-listen: cannot bind {iface}:{port} — is another b00t node listening?");
+        return Vec::new();
+    };
+    if let Err(e) = sock.set_nonblocking(true) {
+        eprintln!("gossip-listen: socket setup failed: {e}");
+        return Vec::new();
+    }
+    if let std::net::IpAddr::V4(iface_v4) = iface {
+        if let Err(e) = sock.join_multicast_v4(&group, &iface_v4) {
+            eprintln!(
+                "gossip-listen: multicast join on {iface_v4} failed: {e} (unicast peers still work)"
+            );
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(secs.max(1));
+    let mut buf = [0u8; 8 * 1024];
+    let mut heard: BTreeMap<String, GossipCardWire> = BTreeMap::new();
+    let mut invalid = 0u64;
+    while Instant::now() < deadline {
+        match sock.recv_from(&mut buf) {
+            Ok((n, peer)) => {
+                let Ok(value) = serde_json::from_slice::<serde_json::Value>(&buf[..n]) else {
+                    continue;
+                };
+                if value.get("kind").and_then(|k| k.as_str()) != Some("announce") {
+                    continue;
+                }
+                let Ok(card) = serde_json::from_value::<GossipCardWire>(
+                    value.get("card").cloned().unwrap_or(serde_json::Value::Null),
+                ) else {
+                    continue;
+                };
+                match key {
+                    Some(k) if card.verify(k) => {}
+                    _ => {
+                        invalid += 1;
+                        continue;
+                    }
+                }
+                if card.is_expired(now_unix()) || !gossip_card_url_allowed(&card) {
+                    continue;
+                }
+                let better = heard
+                    .get(&card.agent_id)
+                    .map(|old| card.generation >= old.generation)
+                    .unwrap_or(true);
+                if better {
+                    heard.insert(card.agent_id.clone(), card);
+                }
+                let _ = peer;
+            }
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                eprintln!("gossip-listen: recv error: {e}");
+                break;
+            }
+        }
+    }
+    if invalid > 0 {
+        eprintln!("gossip-listen: dropped {invalid} invalid signature(s)");
+    }
+    heard.into_values().collect()
+}
+
 async fn handle_message(to_agent: &str, subject: &str, content: &str, ack: bool) -> Result<()> {
-    let config = RedisConfig::default();
+    let config = RedisConfig::from_env_or_default();
     let agent_id = cli_agent_id();
     let redis = RedisComms::new(config, agent_id.clone())?;
 
@@ -688,7 +1360,7 @@ async fn handle_delegate(
     role: Option<&str>,
     output_contract: Option<&str>,
 ) -> Result<()> {
-    let config = RedisConfig::default();
+    let config = RedisConfig::from_env_or_default();
     let redis = RedisComms::new(config, "cli-captain".into())?;
 
     let metadata = AgentMetadata {
@@ -901,7 +1573,7 @@ async fn handle_complete(
     result: Option<String>,
     artifacts: Option<String>,
 ) -> Result<()> {
-    let config = RedisConfig::default();
+    let config = RedisConfig::from_env_or_default();
     let redis = RedisComms::new(config, "cli-worker".into())?;
 
     let metadata = AgentMetadata {
@@ -947,7 +1619,7 @@ async fn handle_progress(
     message: &str,
     eta: Option<u64>,
 ) -> Result<()> {
-    let config = RedisConfig::default();
+    let config = RedisConfig::from_env_or_default();
     let redis = RedisComms::new(config, "cli-worker".into())?;
 
     let metadata = AgentMetadata {
@@ -976,7 +1648,7 @@ async fn handle_progress(
 }
 
 async fn handle_capability(capabilities: &str, description: &str, urgency_str: &str) -> Result<()> {
-    let config = RedisConfig::default();
+    let config = RedisConfig::from_env_or_default();
     let redis = RedisComms::new(config, "cli-capability".into())?;
 
     let metadata = AgentMetadata {
@@ -1052,7 +1724,7 @@ async fn handle_notify(
     details_str: &str,
     agents: Option<String>,
 ) -> Result<()> {
-    let config = RedisConfig::default();
+    let config = RedisConfig::from_env_or_default();
     let redis = RedisComms::new(config, "cli-notify".into())?;
 
     let metadata = AgentMetadata {
@@ -1094,7 +1766,7 @@ async fn handle_wait(
     task_id: Option<String>,
     subject: Option<String>,
 ) -> Result<()> {
-    let config = RedisConfig::default();
+    let config = RedisConfig::from_env_or_default();
     let agent_id = cli_agent_id();
     let redis = RedisComms::new(config, agent_id.clone())?;
 
@@ -1736,6 +2408,256 @@ mod tests {
 
         let result = discover_agent_for_task("deploy nats cluster", dir.path());
         assert!(result.is_none(), "non-toml files should be skipped");
+    }
+
+    // ── REQ 2/3/5: expiring cards, honest fallback, gossip verification ──
+
+    /// Serializes env-var mutation across tests in this binary (mirrors
+    /// b00t_c0re_lib::redis tests).
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn set_test_env(vars: &[(&str, Option<&str>)]) {
+        // SAFETY: callers must hold ENV_LOCK; edition 2024 marks env
+        // mutation unsafe.
+        unsafe {
+            for (key, value) in vars {
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    fn gossip_wire_card(agent_id: &str, ttl: u64, now: u64) -> super::GossipCardWire {
+        super::GossipCardWire {
+            agent_id: agent_id.to_string(),
+            role: "worker".to_string(),
+            skills: vec!["skill-b".to_string(), "skill-a".to_string()],
+            card_url: "http://192.168.1.50:7878/".to_string(),
+            generated_at: now,
+            expires_at: now + ttl,
+            generation: 1,
+            sig: String::new(),
+        }
+    }
+
+    #[test]
+    fn test_build_announce_card_expiry_matches_ttl() {
+        // announce --once semantics: expires_at = generated_at + ttl.
+        let card = super::build_announce_card("host1-worker", "worker", vec!["a".into()], 30);
+        assert_eq!(card.expires_at, card.generated_at + 30);
+        assert!(!card.is_expired(card.generated_at));
+        assert!(card.is_expired(card.expires_at));
+        assert_eq!(card.agent_id, "host1-worker");
+        assert_eq!(card.status, AgentStatus::Online);
+        // Live facts attached (hostname/pid present on Linux; at minimum the
+        // card must be regenerable with a bumped generation).
+        let mut card = card;
+        card.regenerate(30);
+        assert_eq!(card.generation, 2);
+        assert_eq!(card.expires_at, card.generated_at + 30);
+    }
+
+    #[test]
+    fn test_gossip_card_sign_verify_tamper_and_wrong_key() {
+        let key = b"0123456789abcdef0123456789abcdef".to_vec();
+        let mut card = gossip_wire_card("agent-1", 45, 1_000);
+        card.sign(&key);
+        assert!(card.verify(&key), "roundtrip must verify");
+
+        // Tamper: any field change invalidates the signature.
+        let mut tampered = card.clone();
+        tampered.role = "captain".to_string();
+        assert!(!tampered.verify(&key));
+        let mut tampered2 = card.clone();
+        tampered2.skills.push("extra".to_string());
+        assert!(!tampered2.verify(&key));
+
+        // Wrong key rejects.
+        let other = b"fedcba9876543210fedcba9876543210".to_vec();
+        assert!(!card.verify(&other));
+
+        // Unsigned card never verifies.
+        let unsigned = gossip_wire_card("agent-2", 45, 1_000);
+        assert!(!unsigned.verify(&key));
+
+        // Skill ordering must not change the signature (sorted canonically).
+        let reordered = super::GossipCardWire {
+            skills: vec!["skill-a".to_string(), "skill-b".to_string()],
+            ..gossip_wire_card("agent-1", 45, 1_000)
+        };
+        assert_eq!(reordered.canonical(), card.canonical());
+    }
+
+    #[test]
+    fn test_is_private_host_literal_table() {
+        let yes = [
+            "10.1.2.3", "192.168.0.1", "172.16.0.1", "172.31.255.255", "127.0.0.1",
+            "100.64.0.1", "::1", "fd00::1", "fe80::1",
+        ];
+        let no = [
+            "8.8.8.8", "172.32.0.1", "172.15.0.1", "100.128.0.1", "11.0.0.1",
+            "example.com", "2001:4860:4860::8888", "",
+        ];
+        for host in yes {
+            assert!(super::is_private_host_literal(host), "{host} should be private");
+        }
+        for host in no {
+            assert!(!super::is_private_host_literal(host), "{host} must NOT be private");
+        }
+    }
+
+    #[test]
+    fn test_gossip_card_url_private_only_table() {
+        let ok = [
+            "http://192.168.1.50:7878/",
+            "https://10.0.0.2/",
+            "http://127.0.0.1:7878/",
+            "http://[fd00::1]:8080/x",
+            // userinfo must be stripped, not trusted as the host
+            "http://user:pass@192.168.0.9:7878/",
+        ];
+        let denied = [
+            "http://8.8.8.8/",            // public literal → SSRF guard
+            "ftp://192.168.1.1/",          // scheme not http(s)
+            "http://example.com/",         // bare hostname: never resolved
+            "file:///etc/passwd",          // scheme
+            "http://",                     // empty host
+            "gopher://10.0.0.1/",
+        ];
+        for url in ok {
+            let card = super::GossipCardWire {
+                card_url: url.to_string(),
+                ..gossip_wire_card("agent-1", 45, 1_000)
+            };
+            assert!(super::gossip_card_url_allowed(&card), "{url} should be allowed");
+        }
+        for url in denied {
+            let card = super::GossipCardWire {
+                card_url: url.to_string(),
+                ..gossip_wire_card("agent-1", 45, 1_000)
+            };
+            assert!(!super::gossip_card_url_allowed(&card), "{url} must be denied");
+        }
+    }
+
+    #[test]
+    fn test_read_gossip_cache_filters_expired_invalid_unsigned() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cards");
+        std::fs::create_dir_all(&cache).unwrap();
+        let key = b"abcdef0123456789abcdef0123456789".to_vec();
+        let now = 10_000;
+
+        // valid: signed, unexpired
+        let mut valid = gossip_wire_card("fresh", 45, now);
+        valid.generated_at = now - 10;
+        valid.expires_at = now + 10;
+        valid.sign(&key);
+        std::fs::write(
+            cache.join("fresh.json"),
+            serde_json::to_vec(&valid).unwrap(),
+        )
+        .unwrap();
+
+        // expired: signed but past expires_at → dropped
+        let mut old = gossip_wire_card("stale", 45, now - 500);
+        old.expires_at = now - 1;
+        old.sign(&key);
+        std::fs::write(
+            cache.join("stale.json"),
+            serde_json::to_vec(&old).unwrap(),
+        )
+        .unwrap();
+
+        // tampered: signed with a different key → dropped
+        let mut bad = gossip_wire_card("impostor", 45, now);
+        bad.expires_at = now + 10;
+        bad.sign(b"0000000000000000000000000000000000000000000000000000000000000000");
+        std::fs::write(
+            cache.join("impostor.json"),
+            serde_json::to_vec(&bad).unwrap(),
+        )
+        .unwrap();
+
+        // unsigned → refused (never masquerades as live)
+        let unsigned = gossip_wire_card("unsigned", 45, now);
+        std::fs::write(
+            cache.join("unsigned.json"),
+            serde_json::to_vec(&unsigned).unwrap(),
+        )
+        .unwrap();
+
+        // Malformed JSON → skipped silently.
+        let mut f = std::fs::File::create(cache.join("broken.json")).unwrap();
+        write!(f, "{{not json").unwrap();
+        drop(f);
+
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        set_test_env(&[("B00T_GOSSIP_CACHE", Some(cache.to_str().unwrap()))]);
+        let cards = super::read_gossip_cache(Some(&key));
+        set_test_env(&[("B00T_GOSSIP_CACHE", None)]);
+        assert_eq!(cards.len(), 1, "only the valid signed card survives");
+        assert_eq!(cards[0].agent_id, "fresh");
+
+        // With no hive key, even the valid card is refused.
+        let cards = super::read_gossip_cache(None);
+        assert!(cards.is_empty(), "unverified cards must never count as live");
+    }
+
+    #[test]
+    fn test_publish_gossip_presence_writes_signed_card_to_cache_dir_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let key_file = dir.path().join("hive.key");
+        std::fs::write(&key_file, b"abababababababababababababababababababababababababababababababab").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        set_test_env(&[
+            ("B00T_GOSSIP_CACHE", Some(cache.to_str().unwrap())),
+            ("B00T_HIVE_KEY_FILE", Some(key_file.to_str().unwrap())),
+        ]);
+
+        let card = super::build_announce_card("announcer-worker", "worker", vec!["s1".into()], 45);
+        let result = super::publish_gossip_presence(&card);
+        set_test_env(&[
+            ("B00T_GOSSIP_CACHE", None),
+            ("B00T_HIVE_KEY_FILE", None),
+        ]);
+
+        result.expect("publish should succeed with a 0600 hive key");
+        let written = cache.join("announcer-worker.json");
+        assert!(written.exists(), "card must land in the cache dir, not the repo");
+        let content = std::fs::read_to_string(&written).unwrap();
+        let parsed: super::GossipCardWire = serde_json::from_str(&content).unwrap();
+        let key = super::load_hive_key_for_gossip_with_path(&key_file);
+        assert!(parsed.verify(&key.unwrap()), "cached card must verify");
+    }
+
+    #[test]
+    fn test_hive_key_refuses_world_readable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_file = dir.path().join("loose.key");
+        std::fs::write(&key_file, b"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+            let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            set_test_env(&[("B00T_HIVE_KEY_FILE", Some(key_file.to_str().unwrap()))]);
+            assert!(
+                super::load_hive_key_for_gossip().is_none(),
+                "group/world-readable key must be refused"
+            );
+            set_test_env(&[("B00T_HIVE_KEY_FILE", None)]);
+        }
     }
 }
 
