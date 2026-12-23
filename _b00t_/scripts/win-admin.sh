@@ -25,7 +25,7 @@ elevated() { # $1 = PowerShell body
   script="\$ErrorActionPreference='Stop'; \$code=0
 New-Item -ItemType Directory -Force $(quote "$logdir") | Out-Null
 Start-Transcript -Path $(quote "$log") | Out-Null
-try { Write-Output $(quote "> $1"); \$global:LASTEXITCODE=0; $1 | Out-String | Write-Output
+try { Write-Output $(quote "> $1"); \$global:LASTEXITCODE=0; $1 | Out-String -Stream | Write-Output
   if (\$LASTEXITCODE) { Write-Output \"ERROR: exit code \$LASTEXITCODE\"; \$code=\$LASTEXITCODE } }
 catch { Write-Output \"ERROR: \$_\"; \$code=1 }
 Stop-Transcript | Out-Null
@@ -33,7 +33,7 @@ exit \$code"
   if [ -n "${DRY_RUN:-}" ]; then printf '%s\n' "$script"; return; fi
   encoded="$(printf '%s' "$script" | iconv -f utf-8 -t utf-16le | base64 -w0)"
   local status=0
-  "$ps" -NoProfile -Command "\$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile','-EncodedCommand','$encoded'; exit \$p.ExitCode" || status=$?
+  "$ps" -NoProfile -Command "\$ErrorActionPreference='Stop'; \$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile','-EncodedCommand','$encoded'; exit \$p.ExitCode" || status=$?
   if [ -f "$(wslpath -u "$log")" ]; then tr -d '\r' <"$(wslpath -u "$log")"; fi
   echo "log: $log"
   return "$status"
