@@ -1,6 +1,6 @@
 name = "blender"
 winget_id = "BlenderFoundation.Blender"
-version = "4.5"
+min_version = "5.3.1"
 default_exe = "blender"
 version_args = ["--version"]
 

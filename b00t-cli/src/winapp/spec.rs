@@ -1,4 +1,4 @@
-//! App descriptions (`winapps/*.toml`) and version matching.
+//! App descriptions (`winapps/*.toml`) and version comparison.
 
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
@@ -12,11 +12,12 @@ use std::path::Path;
 pub struct AppSpec {
     pub name: String,
     pub winget_id: String,
-    /// Required `major.minor`.
-    pub version: String,
+    /// Oldest acceptable `major.minor.patch`.
+    pub min_version: String,
     /// Key into `exe` used when the caller names none.
     pub default_exe: String,
-    /// Windows paths by short name; `{version}` is replaced by `version`.
+    /// Windows paths by short name; `{version}` stands for the version in an
+    /// installed folder name.
     pub exe: BTreeMap<String, String>,
     /// Arguments that make the default executable print its version.
     pub version_args: Vec<String>,
@@ -36,7 +37,8 @@ pub struct Smoke {
 }
 
 impl AppSpec {
-    pub fn exe_path(&self, name: Option<&str>) -> Result<String> {
+    /// The path of an executable, `{version}` not yet replaced.
+    pub fn exe_template(&self, name: Option<&str>) -> Result<&str> {
         let name = name.unwrap_or(&self.default_exe);
         let path = self.exe.get(name).ok_or_else(|| {
             let known: Vec<&str> = self.exe.keys().map(String::as_str).collect();
@@ -46,7 +48,7 @@ impl AppSpec {
                 known.join(", ")
             )
         })?;
-        Ok(path.replace("{version}", &self.version))
+        Ok(path)
     }
 }
 
@@ -93,9 +95,9 @@ impl fmt::Display for Version {
 }
 
 impl Version {
-    /// True when `required` names the same major and minor.
-    pub fn satisfies(&self, required: &str) -> bool {
-        find_version(required).is_some_and(|r| (r.major, r.minor) == (self.major, self.minor))
+    /// True when this is `min` or newer; false when `min` names no version.
+    pub fn at_least(&self, min: &str) -> bool {
+        find_version(min).is_some_and(|m| *self >= m)
     }
 }
 
@@ -129,11 +131,11 @@ mod tests {
     }
 
     #[test]
-    fn satisfies_compares_major_and_minor_only() {
+    fn at_least_compares_all_three_parts() {
         let v = find_version("9.0.7").unwrap();
-        assert!(v.satisfies("9.0"));
-        assert!(!v.satisfies("9.1"));
-        assert!(!v.satisfies("10.0"));
+        assert!(v.at_least("9.0.7") && v.at_least("8.9.9"));
+        assert!(!v.at_least("9.0.8") && !v.at_least("10.0.0"));
+        assert!(!v.at_least("not a version"));
     }
 
     #[test]
@@ -145,9 +147,14 @@ mod tests {
             ["blender", "kicad"]
         );
         assert_eq!(
-            find_spec(&specs, "kicad").unwrap().exe_path(None).unwrap(),
-            r"C:\Program Files\KiCad\9.0\bin\kicad-cli.exe"
+            find_spec(&specs, "kicad")
+                .unwrap()
+                .exe_template(None)
+                .unwrap(),
+            r"C:\Program Files\KiCad\{version}\bin\kicad-cli.exe"
         );
+        assert_eq!(find_spec(&specs, "blender").unwrap().min_version, "5.3.1");
+        assert_eq!(find_spec(&specs, "kicad").unwrap().min_version, "9.0.0");
         assert!(
             find_spec(&specs, "nope")
                 .unwrap_err()
@@ -167,7 +174,7 @@ mod tests {
         let specs = load_specs(&shipped).unwrap();
         let exe = find_spec(&specs, "kicad")
             .unwrap()
-            .exe_path(Some("nope"))
+            .exe_template(Some("nope"))
             .unwrap_err()
             .to_string();
         assert!(exe.contains("cli, gui") && !exe.contains('\n'), "{exe}");

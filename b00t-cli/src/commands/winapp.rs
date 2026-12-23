@@ -22,7 +22,7 @@ pub struct WinappArgs {
 pub enum WinappCommand {
     /// Every described app and its state
     List,
-    /// Check the version and run the smoke test
+    /// Check the minimum version and run the smoke test
     Health { app: String },
     /// Show the install command; --apply runs it elevated
     Install {
@@ -86,7 +86,9 @@ impl WinappArgs {
         for spec in load_specs(&self.dir)? {
             let state = match ops::state(&spec, host)? {
                 State::Installed(v) => format!("installed {v}"),
-                State::WrongVersion(v) => format!("wrong version {v} (want {})", spec.version),
+                State::TooOld(v) => {
+                    format!("too old {v} (want {} or newer)", spec.min_version)
+                }
                 State::Unverified(why) => format!("unverified ({why})"),
                 State::Missing => "missing".to_string(),
             };

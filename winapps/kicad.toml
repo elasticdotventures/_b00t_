@@ -1,6 +1,6 @@
 name = "kicad"
 winget_id = "KiCad.KiCad"
-version = "9.0"
+min_version = "9.0.0"
 default_exe = "cli"
 version_args = ["version"]
 

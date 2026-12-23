@@ -17,6 +17,8 @@ pub trait Host {
     fn to_wsl(&self, win: &str) -> Result<PathBuf>;
     fn to_win(&self, wsl: &Path) -> Result<String>;
     fn exists(&self, p: &Path) -> bool;
+    /// Names of the directories in `p`; empty when `p` is absent.
+    fn subdirs(&self, p: &Path) -> Vec<String>;
     /// Run and collect stdout; stderr is discarded.
     fn capture(&self, exe: &Path, args: &[String]) -> Result<Captured>;
     /// Like `capture`, but stderr is passed through to the caller's.
@@ -101,6 +103,17 @@ impl Host for WslHost {
         p.exists()
     }
 
+    fn subdirs(&self, p: &Path) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(p) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter(|entry| entry.path().is_dir())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect()
+    }
+
     fn capture(&self, exe: &Path, args: &[String]) -> Result<Captured> {
         collect(command(exe, args), exe)
     }
@@ -156,6 +169,8 @@ mod fake {
     pub(crate) struct FakeHost {
         /// WSL paths under `/c/` that exist.
         pub present: HashSet<PathBuf>,
+        /// Directories under `/c/` that exist but hold nothing.
+        pub folders: HashSet<PathBuf>,
         pub replies: RefCell<VecDeque<Reply>>,
         pub calls: RefCell<Vec<(PathBuf, Vec<String>)>>,
         pub temp_dirs: RefCell<Vec<PathBuf>>,
@@ -219,6 +234,23 @@ mod fake {
             self.present.contains(p) || p.exists()
         }
 
+        fn subdirs(&self, p: &Path) -> Vec<String> {
+            let below = |path: &PathBuf, depth: usize| {
+                let rest = path.strip_prefix(p).ok()?;
+                let first = rest.components().next()?;
+                (rest.components().count() >= depth)
+                    .then(|| first.as_os_str().to_string_lossy().into_owned())
+            };
+            // A present file directly in `p` is not a directory.
+            let names: std::collections::BTreeSet<String> = self
+                .present
+                .iter()
+                .filter_map(|path| below(path, 2))
+                .chain(self.folders.iter().filter_map(|path| below(path, 1)))
+                .collect();
+            names.into_iter().collect()
+        }
+
         fn capture(&self, exe: &Path, args: &[String]) -> Result<Captured> {
             let reply = self.run(exe, args)?;
             Ok(Captured {
@@ -258,6 +290,15 @@ mod tests {
             .capture_showing_stderr(Path::new("sh"), &args)
             .unwrap();
         assert_eq!((got.code, got.stdout.as_str()), (3, "out\n"));
+    }
+
+    #[test]
+    fn subdirs_lists_directories_only() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("5.3")).unwrap();
+        std::fs::write(dir.path().join("5.4"), "a file").unwrap();
+        assert_eq!(WslHost.subdirs(dir.path()), ["5.3"]);
+        assert!(WslHost.subdirs(&dir.path().join("absent")).is_empty());
     }
 
     #[test]
