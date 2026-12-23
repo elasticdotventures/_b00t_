@@ -30,7 +30,7 @@ pub enum WinappCommand {
         #[arg(long)]
         apply: bool,
     },
-    /// Run the app's executable; `wsl:` arguments become Windows paths
+    /// Run the app's executable; `wsl:` arguments become Windows paths; arguments are logged
     Run {
         app: String,
         /// Short name of the executable

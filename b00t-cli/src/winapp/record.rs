@@ -33,9 +33,12 @@ pub fn append(path: &Path, record: &Record) -> Result<()> {
         std::fs::create_dir_all(parent).with_context(failed)?;
     }
     // One write, so concurrent invocations do not interleave within a line.
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    // Arguments are logged, so a new log is readable by its owner only.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
         .open(path)
         .and_then(|mut log| log.write_all(line.as_bytes()))
         .with_context(failed)
@@ -65,6 +68,17 @@ mod tests {
             transcript: None,
             session: Some("s1".to_string()),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn append_creates_a_log_only_the_owner_can_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("invocations.jsonl");
+        append(&path, &record(0)).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
