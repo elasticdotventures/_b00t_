@@ -1,4 +1,4 @@
-//! What can be done with a described app: state and health.
+//! What can be done with a described app: state, health and run.
 
 use crate::winapp::host::Host;
 use crate::winapp::spec::{AppSpec, Version, find_version};
@@ -93,6 +93,32 @@ fn smoke(spec: &AppSpec, fixtures: &Path, host: &dyn Host) -> Result<()> {
         bail!("expected output {} to be created", smoke.output);
     }
     Ok(())
+}
+
+/// Convert each argument that starts with `wsl:` to a Windows path.
+pub fn convert_args(args: &[String], host: &dyn Host) -> Result<Vec<String>> {
+    args.iter()
+        .map(|arg| match arg.strip_prefix("wsl:") {
+            Some(path) => host
+                .to_win(Path::new(path))
+                .with_context(|| format!("expected a convertible path in '{arg}'")),
+            None => Ok(arg.clone()),
+        })
+        .collect()
+}
+
+/// Run the app's executable (`exe` is a short name) and return its exit code.
+pub fn run(spec: &AppSpec, exe: Option<&str>, args: &[String], host: &dyn Host) -> Result<i32> {
+    let step = || format!("{}: run", spec.name);
+    let win = spec.exe_path(exe)?;
+    let path = host
+        .to_wsl(&win)
+        .with_context(|| format!("{}: expected a convertible exe path", step()))?;
+    if !host.exists(&path) {
+        bail!("{}: expected an executable at {win}", step());
+    }
+    let args = convert_args(args, host).with_context(step)?;
+    host.stream(&path, &args).with_context(step)
 }
 
 #[cfg(test)]
@@ -231,5 +257,37 @@ mod tests {
         let dirs = host.temp_dirs.borrow();
         assert_eq!(dirs.len(), 2);
         assert_ne!(dirs[0], dirs[1]);
+    }
+
+    #[test]
+    fn converts_only_wsl_prefixed_args() {
+        let args = ["wsl:/c/a b/x", "--o=wsl:/c/y"].map(String::from);
+        assert_eq!(
+            convert_args(&args, &FakeHost::default()).unwrap(),
+            [r"C:\a b\x", "--o=wsl:/c/y"]
+        );
+    }
+
+    #[test]
+    fn run_passes_spaces_as_one_argument_and_returns_exit_code() {
+        let host = installed();
+        host.reply(7, "", &[]);
+        let args = ["pcb", "--output", r"C:\Program Files\x y", "wsl:/c/a b"].map(String::from);
+        assert_eq!(run(&kicad(), None, &args, &host).unwrap(), 7);
+
+        let calls = host.calls.borrow();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1.len(), args.len());
+        assert_eq!(calls[0].1[2..], [r"C:\Program Files\x y", r"C:\a b"]);
+    }
+
+    #[test]
+    fn run_fails_when_exe_missing() {
+        let host = FakeHost::default();
+        let err = format!("{:#}", run(&kicad(), None, &[], &host).unwrap_err());
+        let path = r"C:\Program Files\KiCad\9.0\bin\kicad-cli.exe";
+        assert!(err.contains("kicad: run") && err.contains(path), "{err}");
+        assert!(!err.contains('\n'), "{err}");
+        assert!(host.calls.borrow().is_empty());
     }
 }
