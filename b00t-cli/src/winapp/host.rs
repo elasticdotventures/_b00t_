@@ -19,6 +19,8 @@ pub trait Host {
     fn exists(&self, p: &Path) -> bool;
     /// Names of the directories in `p`; empty when `p` is absent.
     fn subdirs(&self, p: &Path) -> Vec<String>;
+    /// The text of a file; `None` when it does not exist.
+    fn read(&self, p: &Path) -> Result<Option<String>>;
     /// Run and collect stdout; stderr is discarded.
     fn capture(&self, exe: &Path, args: &[String]) -> Result<Captured>;
     /// Like `capture`, but stderr is passed through to the caller's.
@@ -114,6 +116,14 @@ impl Host for WslHost {
             .collect()
     }
 
+    fn read(&self, p: &Path) -> Result<Option<String>> {
+        match std::fs::read_to_string(p) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e).with_context(|| format!("cannot read {}", p.display())),
+        }
+    }
+
     fn capture(&self, exe: &Path, args: &[String]) -> Result<Captured> {
         collect(command(exe, args), exe)
     }
@@ -153,7 +163,7 @@ pub(crate) use fake::FakeHost;
 mod fake {
     use super::*;
     use std::cell::RefCell;
-    use std::collections::{HashSet, VecDeque};
+    use std::collections::{HashMap, HashSet, VecDeque};
 
     /// What the next program run does.
     #[derive(Default)]
@@ -171,6 +181,10 @@ mod fake {
         pub present: HashSet<PathBuf>,
         /// Directories under `/c/` that exist but hold nothing.
         pub folders: HashSet<PathBuf>,
+        /// Contents of files under `/c/`.
+        pub files: HashMap<PathBuf, String>,
+        /// Programs that cannot be started.
+        pub unrunnable: HashSet<PathBuf>,
         pub replies: RefCell<VecDeque<Reply>>,
         pub calls: RefCell<Vec<(PathBuf, Vec<String>)>>,
         pub temp_dirs: RefCell<Vec<PathBuf>>,
@@ -193,6 +207,9 @@ mod fake {
             self.calls
                 .borrow_mut()
                 .push((exe.to_path_buf(), args.to_vec()));
+            if self.unrunnable.contains(exe) {
+                return Err(anyhow::anyhow!("cannot run {}", exe.display()));
+            }
             let reply = self
                 .replies
                 .borrow_mut()
@@ -249,6 +266,10 @@ mod fake {
                 .chain(self.folders.iter().filter_map(|path| below(path, 1)))
                 .collect();
             names.into_iter().collect()
+        }
+
+        fn read(&self, p: &Path) -> Result<Option<String>> {
+            Ok(self.files.get(p).cloned())
         }
 
         fn capture(&self, exe: &Path, args: &[String]) -> Result<Captured> {

@@ -22,6 +22,27 @@ pub struct AppSpec {
     /// Arguments that make the default executable print its version.
     pub version_args: Vec<String>,
     pub smoke: Smoke,
+    /// Add-ons `doctor` checks.
+    #[serde(default, rename = "plugin")]
+    pub plugins: Vec<Plugin>,
+    /// The app's list of installed packages, relative to `%APPDATA%`;
+    /// `{version}` as in `exe`.
+    pub packages: Option<String>,
+}
+
+/// An add-on of an app, served by a container component.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plugin {
+    pub name: String,
+    /// Folder under `winapps/containers`.
+    pub component: String,
+    /// Module name the app knows the add-on by.
+    pub addon_module: String,
+    /// TCP port the add-on's server listens on.
+    pub port: u16,
+    /// What to tell the user when the add-on is installed but disabled.
+    pub enable_hint: String,
 }
 
 /// A headless run that proves the install works.

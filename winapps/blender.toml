@@ -10,3 +10,10 @@ blender = 'C:\Program Files\Blender Foundation\Blender {version}\blender.exe'
 [smoke]
 args = ["--background", "--factory-startup", "--python-exit-code", "1", "--python-expr", "import bpy; bpy.ops.wm.save_as_mainfile(filepath=r'{out}\\smoke.blend')"]
 output = "smoke.blend"
+
+[[plugin]]
+name = "mcp-for-blender"
+component = "mcp-for-blender"
+addon_module = "blender_mcp"
+port = 9876
+enable_hint = "Blender: Edit > Preferences > Add-ons > enable \"MCP for Blender\""

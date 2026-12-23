@@ -14,6 +14,12 @@ list:
 health app:
     @cargo run -q --manifest-path "{{manifest}}" -p b00t-cli --bin b00t-cli -- winapp --dir "{{source_directory()}}" health "$@"
 
+# Diagnose an app and its add-ons, changing nothing: just winapp doctor blender
+[no-cd]
+[positional-arguments]
+doctor app:
+    @cargo run -q --manifest-path "{{manifest}}" -p b00t-cli --bin b00t-cli -- winapp --dir "{{source_directory()}}" doctor "$@"
+
 # Show the install command; `--apply` runs it elevated (UAC prompt)
 [no-cd]
 [positional-arguments]

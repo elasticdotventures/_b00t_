@@ -1,5 +1,6 @@
 //! `b00t-cli winapp`: drive Windows apps from WSL.
 
+use crate::winapp::doctor::{self, Check, Outcome};
 use crate::winapp::host::{Host, WslHost};
 use crate::winapp::ops::{self, InstallPlan, State};
 use crate::winapp::record::{self, Record};
@@ -24,6 +25,8 @@ pub enum WinappCommand {
     List,
     /// Check the minimum version and run the smoke test
     Health { app: String },
+    /// Diagnose the app and its add-ons; changes nothing
+    Doctor { app: String },
     /// Show the install command; --apply runs it elevated
     Install {
         app: String,
@@ -48,6 +51,7 @@ impl WinappArgs {
         let (command, app, args) = match &self.command {
             WinappCommand::List => return self.list(&WslHost),
             WinappCommand::Health { app } => ("health", app, Vec::new()),
+            WinappCommand::Doctor { app } => ("doctor", app, Vec::new()),
             WinappCommand::Install { app, apply } => {
                 let args = apply.then(|| "--apply".to_string());
                 ("install", app, args.into_iter().collect())
@@ -107,6 +111,14 @@ impl WinappArgs {
                 println!("{}: healthy {version}", spec.name);
                 Ok(0)
             }
+            WinappCommand::Doctor { app } => {
+                let checks = doctor::run(find_spec(&specs, app)?, &self.dir, host)?;
+                print!("{}", report(&checks));
+                let failed = checks
+                    .iter()
+                    .any(|c| matches!(c.outcome, Outcome::Fail { .. }));
+                Ok(i32::from(failed))
+            }
             WinappCommand::Install { app, apply } => {
                 let spec = find_spec(&specs, app)?;
                 match ops::plan_install(spec, host)? {
@@ -131,9 +143,45 @@ impl WinappArgs {
     }
 }
 
+/// `PASS`, `FAIL` with its `fix:` line, or `SKIP`, one check each.
+fn report(checks: &[Check]) -> String {
+    checks
+        .iter()
+        .map(|Check { name, outcome }| match outcome {
+            Outcome::Pass(found) if found.is_empty() => format!("PASS  {name}\n"),
+            Outcome::Pass(found) => format!("PASS  {name} ({found})\n"),
+            Outcome::Fail { why, fix } => format!("FAIL  {name}: {why}\n      fix: {fix}\n"),
+            Outcome::Skip(why) => format!("SKIP  {name}: {why}\n"),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_lines() {
+        let check = |name: &str, outcome| Check {
+            name: name.to_string(),
+            outcome,
+        };
+        let checks = [
+            check("a", Outcome::Pass("1.0".into())),
+            check(
+                "b",
+                Outcome::Fail {
+                    why: "w".into(),
+                    fix: "f".into(),
+                },
+            ),
+            check("c", Outcome::Skip("s".into())),
+        ];
+        assert_eq!(
+            report(&checks),
+            "PASS  a (1.0)\nFAIL  b: w\n      fix: f\nSKIP  c: s\n"
+        );
+    }
 
     #[test]
     fn parses_run_passthrough() {
