@@ -1,0 +1,239 @@
+//! All access to Windows goes through [`Host`].
+
+use anyhow::{Context, Result, anyhow, bail};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// Result of a program run to completion.
+#[derive(Debug, Clone)]
+pub struct Captured {
+    /// Exit code; -1 when the program was ended by a signal.
+    pub code: i32,
+    pub stdout: String,
+}
+
+/// The Windows machine as seen from WSL.
+pub trait Host {
+    fn to_wsl(&self, win: &str) -> Result<PathBuf>;
+    fn to_win(&self, wsl: &Path) -> Result<String>;
+    fn exists(&self, p: &Path) -> bool;
+    /// Run and collect stdout; stderr is discarded.
+    fn capture(&self, exe: &Path, args: &[String]) -> Result<Captured>;
+    /// Run with stdout and stderr passed through; returns the exit code.
+    fn stream(&self, exe: &Path, args: &[String]) -> Result<i32>;
+    /// New empty directory that Windows programs can write to.
+    fn temp_dir(&self) -> Result<tempfile::TempDir>;
+}
+
+/// Windows reached through WSL interop.
+pub struct WslHost;
+
+/// Stdin is closed: Windows programs would otherwise consume the caller's.
+fn command(exe: &Path, args: &[String]) -> Command {
+    let mut command = Command::new(exe);
+    command.args(args).stdin(Stdio::null());
+    command
+}
+
+fn wslpath(flag: &str, path: &str) -> Result<String> {
+    let out = command(Path::new("wslpath"), &[flag.to_string(), path.to_string()])
+        .output()
+        .context("cannot run wslpath")?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        let why: Vec<&str> = why.split_whitespace().collect();
+        bail!("wslpath {flag} '{path}' failed: {}", why.join(" "));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .trim_end_matches(['\r', '\n'])
+        .to_string())
+}
+
+/// `ancestor_win` followed by the components of `rest`, `\`-separated.
+fn join_missing(ancestor_win: &str, rest: &Path) -> String {
+    let mut joined = ancestor_win.trim_end_matches('\\').to_string();
+    for part in rest.components().filter(|c| *c != Component::CurDir) {
+        joined.push('\\');
+        joined.push_str(&part.as_os_str().to_string_lossy());
+    }
+    joined
+}
+
+fn utf8(path: &Path) -> Result<&str> {
+    path.to_str()
+        .ok_or_else(|| anyhow!("path is not UTF-8: {}", path.display()))
+}
+
+impl Host for WslHost {
+    fn to_wsl(&self, win: &str) -> Result<PathBuf> {
+        wslpath("-u", win).map(PathBuf::from)
+    }
+
+    fn to_win(&self, wsl: &Path) -> Result<String> {
+        if wsl.exists() {
+            return wslpath("-w", utf8(wsl)?);
+        }
+        // wslpath -w rejects missing paths: convert what exists, append the rest.
+        let full = std::path::absolute(wsl)
+            .with_context(|| format!("cannot resolve {}", wsl.display()))?;
+        let ancestor = full
+            .ancestors()
+            .find(|a| a.exists())
+            .ok_or_else(|| anyhow!("no part of {} exists", full.display()))?;
+        let rest = full.strip_prefix(ancestor)?;
+        Ok(join_missing(&wslpath("-w", utf8(ancestor)?)?, rest))
+    }
+
+    fn exists(&self, p: &Path) -> bool {
+        p.exists()
+    }
+
+    fn capture(&self, exe: &Path, args: &[String]) -> Result<Captured> {
+        let out = command(exe, args)
+            .output()
+            .with_context(|| format!("cannot run {}", exe.display()))?;
+        Ok(Captured {
+            code: out.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        })
+    }
+
+    fn stream(&self, exe: &Path, args: &[String]) -> Result<i32> {
+        let status = command(exe, args)
+            .status()
+            .with_context(|| format!("cannot run {}", exe.display()))?;
+        Ok(status.code().unwrap_or(-1))
+    }
+
+    fn temp_dir(&self) -> Result<tempfile::TempDir> {
+        let args = ["/c", "echo", "%TEMP%"].map(String::from);
+        let out = self.capture(Path::new("cmd.exe"), &args)?;
+        let win = out.stdout.trim();
+        if out.code != 0 || win.is_empty() || win.contains('%') {
+            bail!("cmd.exe did not report %TEMP%");
+        }
+        let parent = self.to_wsl(win)?;
+        tempfile::Builder::new()
+            .prefix("winapp-")
+            .tempdir_in(&parent)
+            .with_context(|| format!("cannot create a directory in {}", parent.display()))
+    }
+}
+
+#[cfg(test)]
+pub(crate) use fake::FakeHost;
+
+#[cfg(test)]
+mod fake {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::{HashSet, VecDeque};
+
+    /// What the next program run does.
+    #[derive(Default)]
+    pub(crate) struct Reply {
+        pub code: i32,
+        pub stdout: &'static str,
+        /// Files to create in the newest temp dir while the program "runs".
+        pub creates: &'static [&'static str],
+    }
+
+    /// Maps `C:\` to `/c/` and any other WSL path to `W:\`.
+    #[derive(Default)]
+    pub(crate) struct FakeHost {
+        /// WSL paths under `/c/` that exist.
+        pub present: HashSet<PathBuf>,
+        pub replies: RefCell<VecDeque<Reply>>,
+        pub calls: RefCell<Vec<(PathBuf, Vec<String>)>>,
+        pub temp_dirs: RefCell<Vec<PathBuf>>,
+        /// File names in the newest temp dir when each program started.
+        pub seen: RefCell<Vec<Vec<String>>>,
+    }
+
+    impl FakeHost {
+        pub fn reply(&self, code: i32, stdout: &'static str, creates: &'static [&'static str]) {
+            self.replies.borrow_mut().push_back(Reply {
+                code,
+                stdout,
+                creates,
+            });
+        }
+
+        fn run(&self, exe: &Path, args: &[String]) -> Result<Reply> {
+            self.calls
+                .borrow_mut()
+                .push((exe.to_path_buf(), args.to_vec()));
+            let reply = self
+                .replies
+                .borrow_mut()
+                .pop_front()
+                .ok_or_else(|| anyhow::anyhow!("unexpected run of {}", exe.display()))?;
+            let mut seen = Vec::new();
+            if let Some(dir) = self.temp_dirs.borrow().last()
+                && dir.exists()
+            {
+                for entry in std::fs::read_dir(dir)? {
+                    seen.push(entry?.file_name().to_string_lossy().into_owned());
+                }
+                for name in reply.creates {
+                    std::fs::write(dir.join(name), "made")?;
+                }
+            }
+            self.seen.borrow_mut().push(seen);
+            Ok(reply)
+        }
+    }
+
+    impl Host for FakeHost {
+        fn to_wsl(&self, win: &str) -> Result<PathBuf> {
+            let rest = win
+                .strip_prefix(r"C:\")
+                .ok_or_else(|| anyhow::anyhow!("not on C: {win}"))?;
+            Ok(PathBuf::from(format!("/c/{}", rest.replace('\\', "/"))))
+        }
+
+        fn to_win(&self, wsl: &Path) -> Result<String> {
+            let text = wsl.to_string_lossy();
+            Ok(match text.strip_prefix("/c/") {
+                Some(rest) => format!(r"C:\{}", rest.replace('/', r"\")),
+                None => format!("W:{}", text.replace('/', r"\")),
+            })
+        }
+
+        fn exists(&self, p: &Path) -> bool {
+            self.present.contains(p) || p.exists()
+        }
+
+        fn capture(&self, exe: &Path, args: &[String]) -> Result<Captured> {
+            let reply = self.run(exe, args)?;
+            Ok(Captured {
+                code: reply.code,
+                stdout: reply.stdout.to_string(),
+            })
+        }
+
+        fn stream(&self, exe: &Path, args: &[String]) -> Result<i32> {
+            Ok(self.run(exe, args)?.code)
+        }
+
+        fn temp_dir(&self) -> Result<tempfile::TempDir> {
+            let dir = tempfile::tempdir()?;
+            self.temp_dirs.borrow_mut().push(dir.path().to_path_buf());
+            Ok(dir)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn to_win_keeps_missing_leaf() {
+        assert_eq!(
+            join_missing(r"C:\w", Path::new("a b/out.stl")),
+            r"C:\w\a b\out.stl"
+        );
+        assert_eq!(join_missing(r"C:\", Path::new("out.stl")), r"C:\out.stl");
+    }
+}
