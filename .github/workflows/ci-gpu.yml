@@ -56,7 +56,6 @@ jobs:
           set -euo pipefail
           git submodule update --init --depth 1 \
             vendor/embed-anything-b00t \
-            vendor/runpod-sdk \
             vendor/ledgrrr
 
       - name: Install Rust toolchain

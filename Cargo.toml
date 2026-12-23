@@ -59,8 +59,10 @@ members = [
 ]
 exclude = ["vendor/embed-anything-b00t",
     "vendor/rust-docs-mcp-b00t",
-    "vendor/runpod-sdk",
     "b00t-pgduck"]
+# 🤓 "vendor/runpod-sdk" removed from this list (2026-12-23) — the submodule
+# was severed per operator ruling (sunset/deprecated, crates.io runpod-sdk
+# 0.6.3 replaces the fork); same housekeeping pattern as gemm-common above.
 # 🤓 "vendor/gemm-common" removed from this list (2026-08-24) — the
 # .gitmodules entry it corresponded to was a stale declaration with no
 # actual gitlink or directory on disk; removed in the same housekeeping
@@ -170,5 +172,7 @@ too_many_lines = { level = "allow", priority = 1 }
 # TODO: upstream PR to gemm crate.
 [patch.crates-io]
 # gemm-common = { path = "vendor/gemm-common" }  # TODO: init submodule
-# 🤓 runpod-sdk: upstream has required Pod/Machine fields absent in API responses; fixed locally, PR pending
-runpod-sdk = { path = "vendor/runpod-sdk" }
+# 🤓 runpod-sdk patch removed (2026-12-23): the fork's nullable-field fix landed
+# upstream in v0.4.0 ("fix: rundpod rest api can return partial"); b00t-cli now
+# takes crates.io runpod-sdk 0.6.3 directly (feature-gated, sunset). See
+# _b00t_/datums/VENDOR-RUNPOD-SDK.tomllmd for the severance record.

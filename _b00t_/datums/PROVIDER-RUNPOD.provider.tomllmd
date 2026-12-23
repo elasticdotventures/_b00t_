@@ -10,12 +10,14 @@
 #
 # Auth: set RUNPOD_API_KEY in environment (from console.runpod.io → Settings → API Keys)
 #
-# Rust client: runpod = "0.1.30" (reqwest-based, async)
+# Rust client: runpod-sdk = "0.6.3" on crates.io (reqwest-based, async; feature-gated, SUNSET 2026-12-23)
 #   RunpodClient::new(api_key)
 #   .create_endpoint(EndpointCreateInput { gpu_type_ids, workers_max, template_id, ... })
 #   .list_endpoints() / .get_endpoint(id) / .delete_endpoint(id)
 #
 # b00t CLI: b00t provider endpoint deploy|status|teardown|list --provider runpod
+#   (commands require a --features runpod build; sunset/deprecated per the
+#    2026-12-23 operator ruling — kept, not removed)
 
 [b00t]
 name        = "PROVIDER-RUNPOD"
@@ -28,7 +30,7 @@ name          = "RunPod GPU Cloud"
 api_key_env   = "RUNPOD_API_KEY"
 console_url   = "https://console.runpod.io"
 rust_crate    = "runpod"
-rust_version  = "0.1.30"
+rust_version  = "0.6.3"
 
 # GPU flavors available for inference endpoints
 # 🤓 IDs are RunPod's canonical gpu_type_id strings — used in EndpointCreateInput.gpu_type_ids
