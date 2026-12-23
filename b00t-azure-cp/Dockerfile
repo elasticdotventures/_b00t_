@@ -81,13 +81,12 @@ COPY vendor/embed-anything-b00t/rust/ ./vendor/embed-anything-b00t/rust/
 COPY vendor/embed-anything-b00t/processors/ ./vendor/embed-anything-b00t/processors/
 COPY vendor/irontology-mcp/ ./vendor/irontology-mcp/
 COPY vendor/ledgrrr/crates/b00t-reflect-types/ ./vendor/ledgrrr/crates/b00t-reflect-types/
-COPY vendor/runpod-sdk/ ./vendor/runpod-sdk/
 COPY vendor/tomllm/ ./vendor/tomllm/
 
 # 🤓 No `--bin` scoping here: this is a virtual workspace where several
 #    members path-depend on crates *outside* the `[workspace] members` list
-#    (e.g. b00t-cli -> vendor/runpod-sdk, which is in root Cargo.toml's
-#    `exclude`). A `--bin`-scoped recipe only reconstructs the dependency
+#    (e.g. b00t-embed -> vendor/embed-anything-b00t, which is in root
+#    Cargo.toml's `exclude`). A `--bin`-scoped recipe only reconstructs the dependency
 #    subgraph reachable from that target, which silently drops manifests
 #    for out-of-workspace path deps pulled in by *other* members — cargo
 #    chef cook then fails trying to read them back out of the recipe.
@@ -99,18 +98,19 @@ FROM chef AS builder
 COPY --from=planner /workspace/recipe.json recipe.json
 
 # 🤓 cargo-chef's `cook` only reconstructs dummy sources for crates in
-#    `[workspace] members`. vendor/embed-anything-b00t and vendor/runpod-sdk
-#    are deliberately excluded from workspace membership (root Cargo.toml
-#    `exclude`) yet are real path dependencies of workspace members
-#    (b00t-embed, b00t-cli respectively) — chef silently drops them from the
-#    reconstructed tree, so `cook` fails trying to read their Cargo.toml back
-#    out. Copying their real source in before cook — instead of relying on
+#    `[workspace] members`. vendor/embed-anything-b00t is deliberately excluded
+#    from workspace membership (root Cargo.toml `exclude`) yet is a real path
+#    dependency of a workspace member (b00t-embed) — chef silently drops it
+#    from the reconstructed tree, so `cook` fails trying to read its Cargo.toml
+#    back out. Copying its real source in before cook — instead of relying on
 #    chef's reconstruction — fixes this. It narrows the dependency-cache
-#    benefit slightly for these two (rarely-changing) vendored submodules,
-#    but every other workspace member still caches cleanly.
+#    benefit slightly for this rarely-changing vendored submodule, but every
+#    other workspace member still caches cleanly.
+#    🤓 2026-12-23: vendor/runpod-sdk no longer needs this treatment — the fork
+#    submodule was severed (sunset/deprecated ruling); b00t-cli's runpod dep is
+#    a feature-gated crates.io pin (0.6.3), not a path dep.
 COPY vendor/embed-anything-b00t/rust/ ./vendor/embed-anything-b00t/rust/
 COPY vendor/embed-anything-b00t/processors/ ./vendor/embed-anything-b00t/processors/
-COPY vendor/runpod-sdk/ ./vendor/runpod-sdk/
 
 RUN cargo chef cook --release --recipe-path recipe.json
 
@@ -149,7 +149,6 @@ COPY vendor/embed-anything-b00t/rust/ ./vendor/embed-anything-b00t/rust/
 COPY vendor/embed-anything-b00t/processors/ ./vendor/embed-anything-b00t/processors/
 COPY vendor/irontology-mcp/ ./vendor/irontology-mcp/
 COPY vendor/ledgrrr/crates/b00t-reflect-types/ ./vendor/ledgrrr/crates/b00t-reflect-types/
-COPY vendor/runpod-sdk/ ./vendor/runpod-sdk/
 COPY vendor/tomllm/ ./vendor/tomllm/
 
 RUN cargo build --release --bin b00t-azure-cp

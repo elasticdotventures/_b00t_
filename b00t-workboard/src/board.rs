@@ -112,11 +112,39 @@ impl Board {
         //     disk (Rung 3 three-node validation, 2026-12-22);
         //   - busy_timeout: concurrent processes wait on the write lock instead
         //     of erroring out.
-        conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA busy_timeout = 5000;",
-        )?;
+        //
+        // 🤓 Two load-bearing details for concurrent openers (grievance G-052,
+        // diagnosed 2026-12-23 — the 32-thread race test failed both CI runs
+        // of _b00t_#1387, then 2/20 locally after the first fix):
+        //   1. Ordering: busy_timeout MUST be set before journal_mode = WAL,
+        //      or the WAL switch races at the default timeout=0.
+        //   2. Retry: the delete→WAL switch on a fresh DB upgrades locks, and
+        //      N simultaneous openers deadlock — SQLite's deadlock avoidance
+        //      returns SQLITE_BUSY *immediately*, bypassing busy_timeout
+        //      entirely (reproduced: 32 racers, timeout=5000 set first, ~2%
+        //      of trials fail in <10ms). A bounded backoff retry breaks the
+        //      storm: once one opener wins the switch, WAL is persistent in
+        //      the DB header and the pragma is a cheap no-op for everyone
+        //      else.
+        const PRAGMAS: &str = "PRAGMA busy_timeout = 5000;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;";
+        let mut last_err = None;
+        for attempt in 0..20u64 {
+            match conn.execute_batch(PRAGMAS) {
+                Ok(()) => {
+                    last_err = None;
+                    break;
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    std::thread::sleep(std::time::Duration::from_millis(5 * (attempt + 1)));
+                }
+            }
+        }
+        if let Some(e) = last_err {
+            return Err(e.into());
+        }
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),

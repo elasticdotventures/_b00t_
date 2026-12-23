@@ -76,7 +76,7 @@ init:
   - grep -q github.com ~/.ssh/known_hosts 2>/dev/null || ssh-keyscan -t rsa,ed25519 github.com >> ~/.ssh/known_hosts
   # -- source checkout (local disk) --
   - '[ -d "$CHECKOUT/.git" ] || git clone git@github.com:elasticdotventures/_b00t_.git "$CHECKOUT"'
-  - git -C "$CHECKOUT" submodule update --init --depth 1 vendor/embed-anything-b00t vendor/tomllm vendor/runpod-sdk
+  - git -C "$CHECKOUT" submodule update --init --depth 1 vendor/embed-anything-b00t vendor/tomllm
   - '[ -d "$CHECKOUT/vendor/ledgrrr/.git" ] || git clone --depth 1 https://github.com/PromptExecution/ledgrrr.git "$CHECKOUT/vendor/ledgrrr"'
   # -- warm sccache + report --
   - sccache --start-server && sccache --show-stats | head -3

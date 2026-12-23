@@ -1,12 +1,16 @@
 ---
-Fresh git worktrees do NOT have submodules initialized. 3 crates require submodule
-path-dependencies to resolve for cargo check/test: `b00t-reflect-types` (inside ledgrrr),
-vendor/runpod-sdk, and vendor/embed-anything-b00t. Any fresh worktree hits 'failed to
+Fresh git worktrees do NOT have submodules initialized. 2 crates require submodule
+path-dependencies to resolve for cargo check/test: `b00t-reflect-types` (inside ledgrrr)
+and vendor/embed-anything-b00t. Any fresh worktree hits 'failed to
 load manifest ... No such file or directory' on first cargo invocation.
+
+🤓 2026-12-23: vendor/runpod-sdk removed from this list — the fork submodule was
+severed (sunset/deprecated operator ruling); b00t-cli's runpod dep is crates.io
+`runpod-sdk` 0.6.3, feature-gated, no submodule needed.
 
 Fix: immediately after `git worktree add <path> <branch>`, run:
 ```
-git submodule update --init vendor/b00tyverse vendor/runpod-sdk vendor/embed-anything-b00t
+git submodule update --init vendor/b00tyverse vendor/embed-anything-b00t
 git -C vendor/b00tyverse submodule update --init ledgrrr
 ```
 before any cargo command. Do NOT `--recursive` — that pulls the full nested submodule

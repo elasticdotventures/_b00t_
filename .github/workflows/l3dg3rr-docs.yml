@@ -42,7 +42,7 @@ jobs:
 
       - name: Initialize workspace submodule deps
         run: |
-          git submodule update --init --depth 1 vendor/embed-anything-b00t vendor/runpod-sdk vendor/b00tyverse
+          git submodule update --init --depth 1 vendor/embed-anything-b00t vendor/b00tyverse
           git -C vendor/b00tyverse submodule update --init --depth 1 ledgrrr
 
       - name: Set up Rust toolchain

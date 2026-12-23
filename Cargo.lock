@@ -11602,7 +11602,9 @@ dependencies = [
 
 [[package]]
 name = "runpod-sdk"
-version = "0.3.1"
+version = "0.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4cb921ab8f70590b1917aa81335c86478849563d1c4c8b05867e0cfbd56579bf"
 dependencies = [
  "derive_builder",
  "reqwest 0.13.5",
