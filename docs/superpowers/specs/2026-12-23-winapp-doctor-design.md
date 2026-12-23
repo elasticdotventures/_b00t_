@@ -20,7 +20,11 @@ components and make them easy to update/run as commands".
   exact `major.minor`. Installed versions are found by listing the version folders; the newest
   one with the executable wins. `install` picks the newest winget release `>= min_version` with the
   same major (a new major is a deliberate manifest edit).
-- **Doctor** only reads. It prints `PASS` / `FAIL` / `SKIP` per check, a `fix:` line under each
+- **Doctor** changes no app or add-on settings; starts Blender in the background with your add-ons.
+  That probe has 120 s, then it is ended and reported as a failure. An add-on is found by its module
+  name or by the name it gives itself (a hand-installed copy has another module name). The port
+  checked is the one in the add-on's preferences (the manifest's otherwise), and allowing remote
+  connections on a non-loopback address fails even when nothing is listening. It prints `PASS` / `FAIL` / `SKIP` per check, a `fix:` line under each
   `FAIL`, and exits 1 if anything failed. A check that depends on a failed one is `SKIP`.
 - **Containers.** One folder per component, `winapps/containers/<name>/Containerfile`. Adding a
   component is adding a folder. Images are `localhost/b00t/<name>:current`.

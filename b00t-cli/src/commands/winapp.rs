@@ -25,7 +25,7 @@ pub enum WinappCommand {
     List,
     /// Check the minimum version and run the smoke test
     Health { app: String },
-    /// Diagnose the app and its add-ons; changes nothing
+    /// Diagnose the app and its add-ons; changes no app or add-on settings; starts Blender in the background with your add-ons
     Doctor { app: String },
     /// Show the install command; --apply runs it elevated
     Install {

@@ -128,6 +128,9 @@ mcp)
     ;;
 tool)
     [[ ${1-} != -- ]] || shift
+    # podman reads a colon in -v as the end of the host path.
+    [[ $PWD != *:* ]] ||
+        die "cannot mount $PWD: the directory name contains a colon; run from another directory"
     need_image
     exec podman run --rm --network=none "$keep_id" -v "$PWD:/work" -w /work "$image" "$@"
     ;;

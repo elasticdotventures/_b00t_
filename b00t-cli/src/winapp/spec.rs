@@ -39,7 +39,11 @@ pub struct Plugin {
     pub component: String,
     /// Module name the app knows the add-on by.
     pub addon_module: String,
-    /// TCP port the add-on's server listens on.
+    /// Display names the add-on calls itself, for a copy installed under
+    /// another module name.
+    #[serde(default)]
+    pub addon_names: Vec<String>,
+    /// TCP port the add-on's server listens on, unless its preferences say.
     pub port: u16,
     /// What to tell the user when the add-on is installed but disabled.
     pub enable_hint: String,

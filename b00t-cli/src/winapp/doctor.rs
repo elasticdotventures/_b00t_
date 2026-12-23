@@ -1,13 +1,16 @@
 //! Say whether an app and its add-ons work, and if not how to fix it.
-//! Changes nothing.
+//! Changes no app or add-on settings; starts Blender in the background with
+//! your add-ons.
 
 use crate::winapp::host::Host;
 use crate::winapp::ops::{self, State};
 use crate::winapp::spec::{AppSpec, Plugin};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
-use std::net::SocketAddr;
+use std::cell::OnceCell;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
+use std::time::Duration;
 
 /// One thing `doctor` looked at.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +33,8 @@ pub enum Outcome {
 
 const PROBE_FILE: &str = "blender_addons.py";
 const PROBE_PREFIX: &str = "B00T-PROBE ";
+/// Longest the app may take to start and answer the probe.
+const PROBE_LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
 struct Probe {
@@ -39,9 +44,16 @@ struct Probe {
 #[derive(Deserialize)]
 struct Addon {
     module: String,
+    /// `bl_info` name.
+    #[serde(default)]
+    name: String,
     enabled: bool,
     #[serde(default)]
     version: String,
+    /// From the add-on's preferences; absent unless it is enabled and has them.
+    port: Option<u16>,
+    bind_address: Option<String>,
+    allow_remote_connections: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -80,12 +92,29 @@ pub fn run(spec: &AppSpec, winapps_dir: &Path, host: &dyn Host) -> Result<Vec<Ch
         let outcome = if usable { check() } else { skip() };
         checks.push(Check { name, outcome });
     };
+    // Blender starts once, however many checks ask.
+    let probed = OnceCell::new();
+    let addons = || {
+        probed
+            .get_or_init(|| probe(spec, winapps_dir, host).map_err(one_line))
+            .as_ref()
+    };
     for plugin in &spec.plugins {
         add(format!("{} image", plugin.name), &|| image(plugin, host));
-        add(format!("{} add-on", plugin.name), &|| {
-            addon(spec, plugin, winapps_dir, host)
+        add(format!("{} add-on", plugin.name), &|| match addons() {
+            Ok(addons) => addon(plugin, find(addons, plugin)),
+            Err(why) => fail(
+                format!("probe failed: {why}"),
+                format!(
+                    "start {} once by hand and fix what it reports, then run doctor again",
+                    spec.name
+                ),
+            ),
         });
-        add(format!("{} port", plugin.name), &|| port(plugin.port, host));
+        add(format!("{} port", plugin.name), &|| {
+            let found = addons().ok().and_then(|addons| find(addons, plugin));
+            port(plugin.port, found, host)
+        });
     }
     if let Some(file) = &spec.packages {
         add("packages".to_string(), &|| packages(spec, file, host));
@@ -153,7 +182,7 @@ fn probe(spec: &AppSpec, winapps_dir: &Path, host: &dyn Host) -> Result<Vec<Addo
         "--python".to_string(),
         host.to_win(&script)?,
     ];
-    let out = host.capture(&exe, &args)?;
+    let out = host.capture_within(&exe, &args, PROBE_LIMIT)?;
     if out.code != 0 {
         bail!("{} exited {}", spec.name, out.code);
     }
@@ -166,29 +195,23 @@ fn probe(spec: &AppSpec, winapps_dir: &Path, host: &dyn Host) -> Result<Vec<Addo
     Ok(probe.addons)
 }
 
-fn addon(spec: &AppSpec, plugin: &Plugin, winapps_dir: &Path, host: &dyn Host) -> Outcome {
-    let addons = match probe(spec, winapps_dir, host) {
-        Ok(addons) => addons,
-        Err(e) => {
-            return fail(
-                format!("probe failed: {}", one_line(e)),
-                format!(
-                    "start {} once by hand and fix what it reports, then run doctor again",
-                    spec.name
-                ),
-            );
-        }
-    };
-    // An extension is `bl_ext.<repository>.<module>`. Of two copies, the
-    // enabled one is what the app uses.
+/// The plugin's add-on among what the app sees.
+fn find<'a>(addons: &'a [Addon], plugin: &Plugin) -> Option<&'a Addon> {
+    // An extension is `bl_ext.<repository>.<module>`. A copy installed by hand
+    // has whatever module name its file has, so its own name counts too. Of
+    // two copies, the enabled one is what the app uses.
     let extension = format!(".{}", plugin.addon_module);
-    let found = addons
+    addons
         .iter()
         .filter(|a| {
             a.module == plugin.addon_module
                 || (a.module.starts_with("bl_ext.") && a.module.ends_with(&extension))
+                || plugin.addon_names.contains(&a.name)
         })
-        .max_by_key(|a| a.enabled);
+        .max_by_key(|a| a.enabled)
+}
+
+fn addon(plugin: &Plugin, found: Option<&Addon>) -> Outcome {
     match found {
         Some(a) if a.enabled => pass(a.version.clone()),
         Some(_) => fail("installed but disabled", plugin.enable_hint.clone()),
@@ -199,56 +222,113 @@ fn addon(spec: &AppSpec, plugin: &Plugin, winapps_dir: &Path, host: &dyn Host) -
     }
 }
 
-/// Who listens on `port`, by Windows' own account. The add-on runs any Python
-/// sent to it without a password, so only loopback is acceptable.
-fn port(port: u16, host: &dyn Host) -> Outcome {
-    let args = ["-ano", "-p", "TCP"].map(String::from);
-    let netstat = match host.capture(Path::new("netstat.exe"), &args) {
-        Ok(out) if out.code == 0 => Ok(out.stdout),
-        Ok(out) => Err(format!("exit {}", out.code)),
-        Err(e) => Err(one_line(e)),
-    };
-    let netstat = match netstat {
-        Ok(text) => text,
-        Err(why) => {
-            return fail(
-                format!("cannot list ports: netstat.exe: {why}"),
-                "check that `netstat.exe -ano -p TCP` works from WSL",
-            );
+/// A TCP socket Windows listens on.
+struct Listener {
+    address: SocketAddr,
+    pid: Option<u32>,
+}
+
+fn is_loopback(ip: IpAddr) -> bool {
+    ip.to_canonical().is_loopback()
+}
+
+/// Who listens on `port`, by Windows' own account.
+fn listeners(port: u16, host: &dyn Host) -> Result<Vec<Listener>> {
+    // No `-p TCP`: that would leave out IPv6.
+    let args = ["-ano".to_string()];
+    let out = host
+        .capture(Path::new("netstat.exe"), &args)
+        .context("netstat.exe")?;
+    if out.code != 0 {
+        bail!("netstat.exe: exit {}", out.code);
+    }
+    let mut rows = 0;
+    let mut listeners = Vec::new();
+    for line in out.stdout.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let ["TCP", local, foreign, rest @ ..] = fields.as_slice() else {
+            continue;
+        };
+        let Ok(address) = local.parse::<SocketAddr>() else {
+            continue;
+        };
+        rows += 1;
+        // A listener is told by its foreign port 0: the state column is localized.
+        if foreign.ends_with(":0") && address.port() == port {
+            let pid = rest.last().and_then(|pid| pid.parse().ok());
+            listeners.push(Listener { address, pid });
         }
-    };
-    // A listener is told by its foreign port 0: the state column is localized.
-    let listeners: Vec<SocketAddr> = netstat
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let (protocol, local, foreign) = (fields.next()?, fields.next()?, fields.next()?);
-            let local: SocketAddr = local.parse().ok()?;
-            (protocol == "TCP" && foreign.ends_with(":0") && local.port() == port).then_some(local)
+    }
+    if rows == 0 {
+        bail!("netstat.exe printed no TCP rows");
+    }
+    Ok(listeners)
+}
+
+fn describe<'a>(listeners: impl IntoIterator<Item = &'a Listener>) -> String {
+    listeners
+        .into_iter()
+        .map(|l| match l.pid {
+            Some(pid) => format!("{} (PID {pid})", l.address),
+            None => l.address.to_string(),
         })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The bind address the add-on is set to open to other machines, if it is.
+fn remote_bind(addon: &Addon) -> Option<&str> {
+    let bind = addon.bind_address.as_deref()?.trim();
+    let local =
+        bind.eq_ignore_ascii_case("localhost") || bind.parse::<IpAddr>().is_ok_and(is_loopback);
+    (addon.allow_remote_connections == Some(true) && !local).then_some(bind)
+}
+
+/// Is the add-on's server, or its configuration, open to other machines? It
+/// runs any Python sent to it without a password, so only loopback is
+/// acceptable. `fallback` is the port when the add-on does not say.
+fn port(fallback: u16, addon: Option<&Addon>, host: &dyn Host) -> Outcome {
+    let port = addon.and_then(|a| a.port).unwrap_or(fallback);
+    let listeners = listeners(port, host);
+    let exposed: Vec<&Listener> = listeners
+        .iter()
+        .flatten()
+        .filter(|l| !is_loopback(l.address.ip()))
         .collect();
-    let join = |addresses: Vec<&SocketAddr>| {
-        addresses
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let exposed: Vec<&SocketAddr> = listeners.iter().filter(|a| !a.ip().is_loopback()).collect();
+    let remote = addon.and_then(remote_bind);
+    let fix = "in Blender set the add-on's Bind Address to localhost, turn off \
+               Allow Remote Connections and restart the server";
     if !exposed.is_empty() {
-        fail(
+        return fail(
             format!(
                 "listening on {}: other machines can run Python without a password",
-                join(exposed)
+                describe(exposed)
             ),
-            "in Blender set the add-on's Bind Address to localhost and restart the server",
-        )
-    } else if listeners.is_empty() {
-        Outcome::Skip(format!(
+            fix,
+        );
+    }
+    if let Some(bind) = remote {
+        let now = match &listeners {
+            Ok(found) if !found.is_empty() => format!("; now listening on {}", describe(found)),
+            _ => String::new(),
+        };
+        return fail(
+            format!(
+                "Allow Remote Connections is on with Bind Address {bind}: \
+                 other machines can run Python without a password{now}"
+            ),
+            fix,
+        );
+    }
+    match listeners {
+        Err(e) => fail(
+            format!("cannot list ports: {}", one_line(e)),
+            "check that `netstat.exe -ano` works from WSL",
+        ),
+        Ok(found) if found.is_empty() => Outcome::Skip(format!(
             "nothing listens on {port}; start the server in Blender"
-        ))
-    } else {
-        pass(join(listeners.iter().collect()))
+        )),
+        Ok(found) => pass(describe(&found)),
     }
 }
 
@@ -265,6 +345,10 @@ fn packages(spec: &AppSpec, file: &str, host: &dyn Host) -> Outcome {
             bail!("cmd.exe did not report %APPDATA%");
         }
         let file = file.replace("{version}", &version);
+        let folder = host.to_wsl(appdata)?;
+        if !host.exists(&folder) {
+            bail!("the %APPDATA% folder {} does not exist", folder.display());
+        }
         let path = host.to_wsl(&format!(r"{appdata}\{file}"))?;
         // No list means the package manager was never used.
         let Some(text) = host.read(&path)? else {
@@ -289,6 +373,7 @@ mod tests {
     use crate::winapp::host::FakeHost;
     use crate::winapp::spec::{find_spec, load_specs};
     use std::path::PathBuf;
+    use std::time::Duration;
 
     const BLENDER: &str = "/c/Program Files/Blender Foundation/Blender 5.3/blender.exe";
     const PROBE: &str = concat!(
@@ -372,7 +457,7 @@ mod tests {
         assert_eq!(calls[2].1.len(), 3);
         assert_eq!(host.seen.borrow()[2], ["blender_addons.py"]);
         assert_eq!(calls[3].0, Path::new("netstat.exe"));
-        assert_eq!(calls[3].1, ["-ano", "-p", "TCP"]);
+        assert_eq!(calls[3].1, ["-ano"]);
     }
 
     #[test]
@@ -434,6 +519,22 @@ mod tests {
     }
 
     #[test]
+    fn addon_installed_by_hand_is_found_by_its_name() {
+        for name in ["MCP for Blender", "Blender MCP"] {
+            let probe: &'static str = Box::leak(
+                format!(r#"B00T-PROBE {{"addons":[{{"module":"addon","name":"{name}","enabled":true,"version":"1.2"}}]}}"#)
+                    .into_boxed_str(),
+            );
+            let checks = doctor(&blender(0, probe, NETSTAT));
+            assert_eq!(
+                *outcome(&checks, ADDON),
+                Outcome::Pass("1.2".into()),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn addon_disabled() {
         let probe =
             r#"B00T-PROBE {"addons":[{"module":"blender_mcp","enabled":false,"version":"2.11"}]}"#;
@@ -471,6 +572,21 @@ mod tests {
     }
 
     #[test]
+    fn a_probe_that_hangs_fails_and_is_not_started_twice() {
+        let mut host = installed();
+        host.hangs.insert(PathBuf::from(BLENDER));
+        host.reply(0, "", &[]);
+        host.reply(0, "", &[]);
+        host.reply(0, NETSTAT, &[]);
+        let checks = doctor(&host);
+        let (why, _) = failure(&checks, ADDON);
+        assert!(why.contains("no answer within 120 s"), "{why}");
+        assert!(passes(&checks, PORT));
+        assert_eq!(*host.limits.borrow(), [(2, Duration::from_secs(120))]);
+        assert_eq!(host.calls.borrow().len(), 4);
+    }
+
+    #[test]
     fn port_on_all_interfaces_fails() {
         for address in ["0.0.0.0:9876", "192.168.1.5:9876"] {
             let line: &'static str = Box::leak(
@@ -480,6 +596,72 @@ mod tests {
             let (why, fix) = failure(&checks, PORT);
             assert!(why.contains(address), "{why}");
             assert!(fix.contains("localhost"), "{fix}");
+        }
+    }
+
+    /// A probe line for one enabled add-on with these preferences.
+    fn prefs(port: u16, bind: &str, remote: bool) -> &'static str {
+        Box::leak(
+            format!(r#"B00T-PROBE {{"addons":[{{"module":"blender_mcp","enabled":true,"version":"2.11","port":{port},"bind_address":"{bind}","allow_remote_connections":{remote}}}]}}"#)
+                .into_boxed_str(),
+        )
+    }
+
+    const ELSEWHERE: &str = "  TCP    0.0.0.0:135   0.0.0.0:0   LISTENING   13\r\n";
+
+    #[test]
+    fn port_is_the_one_configured_in_the_addon() {
+        // 9876 is exposed but is not the add-on's port; 9999 is.
+        let netstat = "  TCP    0.0.0.0:9876   0.0.0.0:0   LISTENING   1\r\n  TCP    127.0.0.1:9999   0.0.0.0:0   LISTENING   7\r\n";
+        let checks = doctor(&blender(0, prefs(9999, "localhost", false), netstat));
+        assert_eq!(
+            *outcome(&checks, PORT),
+            Outcome::Pass("127.0.0.1:9999 (PID 7)".into())
+        );
+    }
+
+    #[test]
+    fn remote_connections_allowed_fails_even_when_nothing_listens() {
+        for bind in ["0.0.0.0", "192.168.1.5"] {
+            let checks = doctor(&blender(0, prefs(9876, bind, true), ELSEWHERE));
+            let (why, fix) = failure(&checks, PORT);
+            assert!(why.contains(bind), "{why}");
+            assert!(fix.contains("Allow Remote Connections"), "{fix}");
+        }
+    }
+
+    #[test]
+    fn loopback_bind_or_no_opt_in_is_not_exposed() {
+        for (bind, remote) in [("localhost", true), ("127.0.0.1", true), ("0.0.0.0", false)] {
+            let checks = doctor(&blender(0, prefs(9876, bind, remote), NETSTAT));
+            assert!(passes(&checks, PORT), "{bind} {remote}: {checks:?}");
+        }
+    }
+
+    #[test]
+    fn port_listeners_on_ipv6_are_seen() {
+        for address in ["[::]:9876", "[fe80::1%12]:9876"] {
+            let line: &'static str = Box::leak(
+                format!("  TCP    {address}   [::]:0   LISTENING   42\r\n").into_boxed_str(),
+            );
+            let checks = doctor(&blender(0, PROBE, line));
+            let (why, _) = failure(&checks, PORT);
+            assert!(why.contains("(PID 42)"), "{why}");
+        }
+        let loopback = "  TCP    [::1]:9876   [::]:0   LISTENING   5\r\n";
+        assert!(passes(&doctor(&blender(0, PROBE, loopback)), PORT));
+    }
+
+    #[test]
+    fn netstat_without_a_tcp_row_fails() {
+        for netstat in [
+            "",
+            "Active Connections\r\n",
+            "  UDP    0.0.0.0:123   *:*   4\r\n",
+        ] {
+            let checks = doctor(&blender(0, PROBE, netstat));
+            let (why, _) = failure(&checks, PORT);
+            assert!(why.contains("no TCP"), "{why}");
         }
     }
 
@@ -513,6 +695,8 @@ mod tests {
         if let Some(text) = packages {
             host.files.insert(PathBuf::from(PACKAGES), text.to_string());
         }
+        host.present
+            .insert(PathBuf::from("/c/Users/u/AppData/Roaming"));
         host.reply(0, "9.0.0\r\n", &[]);
         host.reply(0, "C:\\Users\\u\\AppData\\Roaming\r\n", &[]);
         run(&spec("kicad"), &winapps(), &host).unwrap()
@@ -529,6 +713,19 @@ mod tests {
             assert_eq!(checks.len(), 2);
             assert_eq!(*outcome(&checks, "packages"), Outcome::Pass(count.into()));
         }
+    }
+
+    #[test]
+    fn kicad_fails_when_appdata_is_not_there() {
+        let mut host = FakeHost::default();
+        host.present.insert(PathBuf::from(
+            "/c/Program Files/KiCad/9.0/bin/kicad-cli.exe",
+        ));
+        host.reply(0, "9.0.0\r\n", &[]);
+        host.reply(0, "C:\\Users\\gone\\AppData\\Roaming\r\n", &[]);
+        let checks = run(&spec("kicad"), &winapps(), &host).unwrap();
+        let (why, _) = failure(&checks, "packages");
+        assert!(why.contains("does not exist"), "{why}");
     }
 
     #[test]

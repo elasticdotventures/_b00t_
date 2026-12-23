@@ -38,6 +38,7 @@ export FAKE_ROAMING="$tmp/some one/Roaming"
 export WINAPP_PROGRAM_FILES="$tmp/Program Files"
 
 failures=0
+skipped=''
 fail() {
     printf 'FAIL  %s\n' "$1"
     shift
@@ -110,6 +111,10 @@ run "$work" "$script" tool kicad-cli -- pcb export "a b.kicad_pcb" ""
 argv tool_mounts_a_cwd_with_spaces run --rm --network=none "$keep_id" \
     -v "$work:/work" -w /work "$kicad_image" pcb export "a b.kicad_pcb" ""
 
+mkdir "$tmp/a:b"
+run "$tmp/a:b" "$script" tool kicad-cli -- version
+refused tool_in_a_directory_with_a_colon "contains a colon"
+
 run "$work" "$script" tool nope -- version
 refused unknown_component "unknown component 'nope'" kicad-cli mcp-for-blender
 
@@ -163,6 +168,18 @@ refused addon_install_rejects_a_misspelt_flag "usage:"
 run "$work" "$script" addon-install kicad-cli
 refused addon_install_without_an_addon "kicad-cli has no add-on"
 
+# --apply, against a temporary %APPDATA%: it creates the folder, then runs.
+applied="$tmp/applied/Blender Foundation/Blender/10.0/scripts/addons"
+FAKE_NO_IMAGE=1 WINAPP_APPDATA="$tmp/applied" \
+    run "$work" "$script" addon-install mcp-for-blender --apply
+refused addon_install_apply_without_image "just winapp build mcp-for-blender"
+[[ ! -e $tmp/applied ]] || fail addon_install_apply_without_image "created folders"
+
+WINAPP_APPDATA="$tmp/applied" run "$work" "$script" addon-install mcp-for-blender --apply
+argv addon_install_apply run --rm --network=none "$keep_id" \
+    -e BLENDERMCP_ADDONS_DIR=/addons -v "$applied:/addons" "$mcp_image" install-addon
+[[ -d $applied ]] || fail addon_install_apply "did not create $applied"
+
 # The just recipes pass their arguments through unchanged.
 if command -v just >/dev/null; then
     recipe() { run "$work" just --justfile "$recipes" "$@"; }
@@ -182,10 +199,11 @@ if command -v just >/dev/null; then
     fi
 else
     printf 'SKIP  just recipes: just is not on PATH\n'
+    skipped=' (just recipes SKIPPED)'
 fi
 
 if ((failures)); then
     printf '%d failed\n' "$failures"
     exit 1
 fi
-printf 'all passed\n'
+printf 'all passed%s\n' "$skipped"

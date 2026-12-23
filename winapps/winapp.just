@@ -14,7 +14,8 @@ list:
 health app:
     @cargo run -q --manifest-path "{{manifest}}" -p b00t-cli --bin b00t-cli -- winapp --dir "{{source_directory()}}" health "$@"
 
-# Diagnose an app and its add-ons, changing nothing: just winapp doctor blender
+# Changes no app or add-on settings; starts Blender in the background with your add-ons.
+# Diagnose an app and its add-ons: just winapp doctor blender
 [no-cd]
 [positional-arguments]
 doctor app:

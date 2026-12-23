@@ -1,8 +1,11 @@
 //! All access to Windows goes through [`Host`].
 
 use anyhow::{Context, Result, anyhow, bail};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// Result of a program run to completion.
 #[derive(Debug, Clone)]
@@ -23,6 +26,9 @@ pub trait Host {
     fn read(&self, p: &Path) -> Result<Option<String>>;
     /// Run and collect stdout; stderr is discarded.
     fn capture(&self, exe: &Path, args: &[String]) -> Result<Captured>;
+    /// Like `capture`, but a program still running after `limit` is ended and
+    /// reported as an error. Only that program is ended, not ones it started.
+    fn capture_within(&self, exe: &Path, args: &[String], limit: Duration) -> Result<Captured>;
     /// Like `capture`, but stderr is passed through to the caller's.
     fn capture_showing_stderr(&self, exe: &Path, args: &[String]) -> Result<Captured>;
     /// Run with stdout and stderr passed through; returns the exit code.
@@ -63,6 +69,51 @@ fn collect(mut command: Command, exe: &Path) -> Result<Captured> {
     Ok(Captured {
         code: out.status.code().unwrap_or(-1),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+    })
+}
+
+/// `collect` with a deadline. Ending a Windows program's interop process ends
+/// the Windows process too.
+fn collect_within(mut command: Command, exe: &Path, limit: Duration) -> Result<Captured> {
+    let cannot = || format!("cannot run {}", exe.display());
+    let deadline = Instant::now() + limit;
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(cannot)?;
+    let mut pipe = child.stdout.take().expect("stdout is piped");
+    let (send, receive) = mpsc::channel();
+    // Not joined: a process the program started may hold the pipe open.
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = pipe.read_to_end(&mut bytes).map(|_| bytes);
+        let _ = send.send(read);
+    });
+    let stdout = receive.recv_timeout(limit);
+    // Stdout can close before the program exits.
+    let status = loop {
+        if let Some(status) = child.try_wait().with_context(cannot)? {
+            break Some(status);
+        }
+        if Instant::now() >= deadline {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let (Some(status), Ok(stdout)) = (status, stdout) else {
+        // Fails when the program has already exited.
+        let _ = child.kill();
+        child.wait().with_context(cannot)?;
+        bail!(
+            "no answer within {} s from {}",
+            limit.as_secs(),
+            exe.display()
+        );
+    };
+    Ok(Captured {
+        code: status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&stdout.with_context(cannot)?).into_owned(),
     })
 }
 
@@ -128,6 +179,10 @@ impl Host for WslHost {
         collect(command(exe, args), exe)
     }
 
+    fn capture_within(&self, exe: &Path, args: &[String], limit: Duration) -> Result<Captured> {
+        collect_within(command(exe, args), exe, limit)
+    }
+
     fn capture_showing_stderr(&self, exe: &Path, args: &[String]) -> Result<Captured> {
         let mut command = command(exe, args);
         command.stderr(Stdio::inherit());
@@ -185,6 +240,10 @@ mod fake {
         pub files: HashMap<PathBuf, String>,
         /// Programs that cannot be started.
         pub unrunnable: HashSet<PathBuf>,
+        /// Programs that never finish a run that has a deadline.
+        pub hangs: HashSet<PathBuf>,
+        /// Index into `calls` and deadline of each such run.
+        pub limits: RefCell<Vec<(usize, Duration)>>,
         pub replies: RefCell<VecDeque<Reply>>,
         pub calls: RefCell<Vec<(PathBuf, Vec<String>)>>,
         pub temp_dirs: RefCell<Vec<PathBuf>>,
@@ -280,6 +339,17 @@ mod fake {
             })
         }
 
+        fn capture_within(&self, exe: &Path, args: &[String], limit: Duration) -> Result<Captured> {
+            self.limits
+                .borrow_mut()
+                .push((self.calls.borrow().len(), limit));
+            let got = self.capture(exe, args)?;
+            if self.hangs.contains(exe) {
+                anyhow::bail!("no answer within {} s", limit.as_secs());
+            }
+            Ok(got)
+        }
+
         fn capture_showing_stderr(&self, exe: &Path, args: &[String]) -> Result<Captured> {
             self.shown_stderr
                 .borrow_mut()
@@ -311,6 +381,36 @@ mod tests {
             .capture_showing_stderr(Path::new("sh"), &args)
             .unwrap();
         assert_eq!((got.code, got.stdout.as_str()), (3, "out\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn capture_within_collects_what_finishes_in_time() {
+        let args = ["-c", "echo out; exit 3"].map(String::from);
+        let got = WslHost
+            .capture_within(Path::new("sh"), &args, Duration::from_secs(30))
+            .unwrap();
+        assert_eq!((got.code, got.stdout.as_str()), (3, "out\n"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn capture_within_ends_the_program_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("pid");
+        let script = format!("echo $$ > '{}'; exec sleep 60", note.display());
+        let started = std::time::Instant::now();
+        let e = WslHost
+            .capture_within(
+                Path::new("sh"),
+                &["-c".to_string(), script],
+                Duration::from_secs(1),
+            )
+            .unwrap_err();
+        assert!(e.to_string().contains("no answer within 1 s"), "{e}");
+        assert!(started.elapsed() < Duration::from_secs(30));
+        let pid = std::fs::read_to_string(&note).unwrap();
+        assert!(!Path::new("/proc").join(pid.trim()).exists(), "{pid}");
     }
 
     #[test]

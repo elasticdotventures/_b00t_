@@ -15,5 +15,6 @@ output = "smoke.blend"
 name = "mcp-for-blender"
 component = "mcp-for-blender"
 addon_module = "blender_mcp"
+addon_names = ["MCP for Blender", "Blender MCP"]
 port = 9876
 enable_hint = "Blender: Edit > Preferences > Add-ons > enable \"MCP for Blender\""
