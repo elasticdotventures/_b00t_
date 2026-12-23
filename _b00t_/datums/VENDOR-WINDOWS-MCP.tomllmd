@@ -41,4 +41,5 @@ just windows-mcp register   # expose to Claude Code
 - The version is pinned; its transitive Python dependencies are not locked.
 - WSL launchers must run `cmd.exe` with `</dev/null`, or it swallows the MCP messages on stdin.
 - The launcher uses the `strict` control policy: tools show a consent countdown, and an unanswered, untouched countdown grants control.
+- `consent_countdown_seconds = 0` under `[control]` in `~/.windows-mcp/config.toml` (Windows profile) removes the prompt: a call on a desktop you are not using then takes control without asking.
 - Take back control with Ctrl+Alt+Shift+Backspace. It does not stop a command already running.

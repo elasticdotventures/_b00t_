@@ -1,6 +1,6 @@
 # Design: shared runner for Windows-native apps on lappyx86
 
-Status: draft, awaiting owner approval.
+Status: approved.
 
 ## Intent
 lappyx86 is becoming a test/development node. Upcoming projects need a series of
@@ -54,7 +54,7 @@ confirm at approval).
 |---|---|
 | `name` | short id, e.g. `kicad` |
 | `winget_id` | package id |
-| `version` | required major.minor, e.g. `9.0`, `4.5` (matches what is installed today) |
+| `version` | required major.minor, e.g. `9.0` (the installed KiCad), `4.5` (Blender, not yet installed) |
 | `exe` | named executables, each a Windows path template containing `{version}` |
 | `version_args` | arguments that print the version headlessly |
 | `smoke` | arguments for a headless test that must create a named output file |
@@ -76,6 +76,7 @@ Rust follows the owner's scripting preference.
 - `run <app> [--exe NAME] -- args...`: runs the executable, streams output, returns its
   exit code. Arguments pass through unchanged, except `wsl:<path>`, which is converted
   with `wslpath -w`. Stdin is closed by default.
+  Exit codes are limited to 0-255: WSL keeps only the low 8 bits of a Windows exit code.
 
 Presence is decided by the executable and its reported version, not by `winget list`,
 so manually installed apps count.

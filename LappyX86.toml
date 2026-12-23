@@ -4,5 +4,6 @@
 moreutils = "20250703"
 
 # Windows 11 Pro host + WSL2. Role datum: _b00t_/test-dev.role.toml
+# Informational only: nothing reads [b00t.node].
 [b00t.node]
 role = "test-dev"
