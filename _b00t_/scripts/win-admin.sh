@@ -25,7 +25,8 @@ elevated() { # $1 = PowerShell body
   script="\$ErrorActionPreference='Stop'; \$code=0
 New-Item -ItemType Directory -Force $(quote "$logdir") | Out-Null
 Start-Transcript -Path $(quote "$log") | Out-Null
-try { Write-Output $(quote "> $1"); $1 | Out-String | Write-Output }
+try { Write-Output $(quote "> $1"); \$global:LASTEXITCODE=0; $1 | Out-String | Write-Output
+  if (\$LASTEXITCODE) { Write-Output \"ERROR: exit code \$LASTEXITCODE\"; \$code=\$LASTEXITCODE } }
 catch { Write-Output \"ERROR: \$_\"; \$code=1 }
 Stop-Transcript | Out-Null
 exit \$code"
