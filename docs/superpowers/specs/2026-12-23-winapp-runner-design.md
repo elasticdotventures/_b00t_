@@ -33,8 +33,8 @@ confirm at approval).
 - Windows 11 Pro, user is not elevated; sessions run in WSL2 and reach Windows via interop.
 - winget 1.30 is present. It offers KiCad.KiCad 10.0.9 and BlenderFoundation.Blender 5.3.1.
 - KiCad 9.0.0 is installed (winget knows it) at `C:\Program Files\KiCad\9.0\bin\`, with `kicad-cli.exe`.
-- Blender 4.5 is installed under `C:\Program Files\Blender Foundation\Blender 4.5`;
-  winget does not report it as a winget package.
+- Blender is NOT installed (corrected 2026-12-23): `Blender 4.5` holds only leftover
+  folders and no `blender.exe`. Its smoke test has never run.
 - `just win-admin logged <cmd> [args...]` already runs one PowerShell command elevated
   with a transcript (`_b00t_/scripts/win-admin.sh`).
 - Windows programs started from WSL consume the caller's stdin unless given `</dev/null`,
@@ -78,7 +78,7 @@ Rust follows the owner's scripting preference.
   with `wslpath -w`. Stdin is closed by default.
 
 Presence is decided by the executable and its reported version, not by `winget list`,
-so manually installed apps (Blender today) count.
+so manually installed apps count.
 
 ### Invocation record
 Each `health`, `install` and `run` appends one JSON line to a local log: time, app,
