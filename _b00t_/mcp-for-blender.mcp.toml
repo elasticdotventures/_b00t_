@@ -1,0 +1,13 @@
+[b00t]
+name = "mcp-for-blender"
+type = "mcp"
+hint = "Drive Blender over MCP (podman component). Build first: just winapp build mcp-for-blender"
+
+entangled_cli = ["winapp.cli"]
+
+[[b00t.mcp.stdio]]
+command = "just"
+args = ["winapp", "mcp", "mcp-for-blender"]
+transport = "stdio"
+priority = 0
+requires = ["just", "podman"]

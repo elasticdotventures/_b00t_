@@ -1,0 +1,10 @@
+[b00t]
+name = "winapp"
+type = "cli"
+hint = "Windows apps (Blender, KiCad) from WSL: install, health, doctor, and podman components. Run from the b00t checkout."
+desires = "latest"
+install = ""
+version = "b00t-cli --version"
+version_regex = "\\d+\\.\\d+\\.\\d+"
+
+entangled_mcp = ["windows-mcp.mcp", "mcp-for-blender.mcp"]
