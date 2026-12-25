@@ -31,6 +31,27 @@ need_image() {
         die "$image is not built; run: just winapp build $component"
 }
 
+# A component with an `mcp-project` file (a glob for its project file) gets one
+# project folder at /work and no network, read-only tools unless asked for more.
+mcp_project() {
+    local pattern dir file found=''
+    pattern=$(<"$here/$component/mcp-project")
+    dir=${WINAPP_PROJECT_DIR:-$PWD}
+    # shellcheck disable=SC2231 # the pattern is meant to expand
+    for file in "$dir"/$pattern; do
+        [[ ! -f $file ]] || found=1
+    done
+    [[ -n $found ]] || die "no $pattern in $dir" \
+        "run from the project folder, or set WINAPP_PROJECT_DIR to it"
+    # podman reads a relative -v path as a volume name, a colon as its end.
+    dir=$(cd "$dir" && pwd)
+    [[ $dir != *:* ]] ||
+        die "cannot mount $dir: the directory name contains a colon"
+    need_image
+    exec podman run -i --rm --network=none "$keep_id" -v "$dir:/work" -w /work \
+        -e "KICAD_MCP_OPERATING_MODE=${KICAD_MCP_OPERATING_MODE:-readonly}" "$image"
+}
+
 # Version folder (5.3) of the newest Blender on Windows that has blender.exe.
 blender_version() {
     local root=${WINAPP_PROGRAM_FILES:-/mnt/c/Program Files}/Blender\ Foundation
@@ -122,6 +143,7 @@ build)
     ;;
 mcp)
     (($# == 0)) || die "$usage"
+    [[ ! -f $here/$component/mcp-project ]] || mcp_project
     need_image
     # Stdout is the MCP channel: nothing else may print there.
     exec podman run -i --rm --network=host "$image"

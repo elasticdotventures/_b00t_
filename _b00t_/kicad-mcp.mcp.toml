@@ -1,0 +1,13 @@
+[b00t]
+name = "kicad-mcp"
+type = "mcp"
+hint = "KiCad 11 projects over MCP (podman component, read-only unless KICAD_MCP_OPERATING_MODE=write). Run from the project folder or set WINAPP_PROJECT_DIR. Build first: just winapp build kicad-mcp"
+
+entangled_cli = ["winapp.cli"]
+
+[[b00t.mcp.stdio]]
+command = "just"
+args = ["winapp", "mcp", "kicad-mcp"]
+transport = "stdio"
+priority = 0
+requires = ["just", "podman"]

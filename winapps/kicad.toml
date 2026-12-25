@@ -1,6 +1,6 @@
 name = "kicad"
 winget_id = "KiCad.KiCad"
-min_version = "9.0.0"
+min_version = "11.0.0"
 default_exe = "cli"
 version_args = ["version"]
 packages = 'kicad\{version}\installed_packages.json'

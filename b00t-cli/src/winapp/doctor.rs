@@ -685,19 +685,19 @@ mod tests {
         failure(&doctor(&host), PORT);
     }
 
-    const PACKAGES: &str = "/c/Users/u/AppData/Roaming/kicad/9.0/installed_packages.json";
+    const PACKAGES: &str = "/c/Users/u/AppData/Roaming/kicad/11.0/installed_packages.json";
 
     fn kicad(packages: Option<&str>) -> Vec<Check> {
         let mut host = FakeHost::default();
         host.present.insert(PathBuf::from(
-            "/c/Program Files/KiCad/9.0/bin/kicad-cli.exe",
+            "/c/Program Files/KiCad/11.0/bin/kicad-cli.exe",
         ));
         if let Some(text) = packages {
             host.files.insert(PathBuf::from(PACKAGES), text.to_string());
         }
         host.present
             .insert(PathBuf::from("/c/Users/u/AppData/Roaming"));
-        host.reply(0, "9.0.0\r\n", &[]);
+        host.reply(0, "11.0.0\r\n", &[]);
         host.reply(0, "C:\\Users\\u\\AppData\\Roaming\r\n", &[]);
         run(&spec("kicad"), &winapps(), &host).unwrap()
     }
@@ -719,9 +719,9 @@ mod tests {
     fn kicad_fails_when_appdata_is_not_there() {
         let mut host = FakeHost::default();
         host.present.insert(PathBuf::from(
-            "/c/Program Files/KiCad/9.0/bin/kicad-cli.exe",
+            "/c/Program Files/KiCad/11.0/bin/kicad-cli.exe",
         ));
-        host.reply(0, "9.0.0\r\n", &[]);
+        host.reply(0, "11.0.0\r\n", &[]);
         host.reply(0, "C:\\Users\\gone\\AppData\\Roaming\r\n", &[]);
         let checks = run(&spec("kicad"), &winapps(), &host).unwrap();
         let (why, _) = failure(&checks, "packages");
