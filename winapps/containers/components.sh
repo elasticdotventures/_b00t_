@@ -31,11 +31,11 @@ need_image() {
         die "$image is not built; run: just winapp build $component"
 }
 
-# A component with an `mcp-project` file (a glob for its project file) gets one
-# project folder at /work and no network, read-only tools unless asked for more.
-mcp_project() {
+# Sets `project` to the one folder a project component may see: the current
+# directory or WINAPP_PROJECT_DIR, which must hold a file matching the glob in $1.
+project_dir() {
     local pattern dir file found=''
-    pattern=$(<"$here/$component/mcp-project")
+    pattern=$(<"$1")
     dir=${WINAPP_PROJECT_DIR:-$PWD}
     # shellcheck disable=SC2231 # the pattern is meant to expand
     for file in "$dir"/$pattern; do
@@ -44,12 +44,27 @@ mcp_project() {
     [[ -n $found ]] || die "no $pattern in $dir" \
         "run from the project folder, or set WINAPP_PROJECT_DIR to it"
     # podman reads a relative -v path as a volume name, a colon as its end.
-    dir=$(cd "$dir" && pwd)
-    [[ $dir != *:* ]] ||
-        die "cannot mount $dir: the directory name contains a colon"
+    project=$(cd "$dir" && pwd)
+    [[ $project != *:* ]] ||
+        die "cannot mount $project: the directory name contains a colon"
+}
+
+# A component with an `mcp-project` file gets its project at /work and no
+# network, read-only tools unless asked for more.
+mcp_project() {
+    project_dir "$here/$component/mcp-project"
     need_image
-    exec podman run -i --rm --network=none "$keep_id" -v "$dir:/work" -w /work \
+    exec podman run -i --rm --network=none "$keep_id" -v "$project:/work" -w /work \
         -e "KICAD_MCP_OPERATING_MODE=${KICAD_MCP_OPERATING_MODE:-readonly}" "$image"
+}
+
+# A tool that downloads (`network-project` file) is online, so it is held to
+# a project folder too.
+network_tool() {
+    project_dir "$here/$component/network-project"
+    need_image
+    exec podman run --rm --network=private "$keep_id" -v "$project:/work" -w /work \
+        "$image" "$@"
 }
 
 # Version folder (5.3) of the newest Blender on Windows that has blender.exe.
@@ -150,6 +165,7 @@ mcp)
     ;;
 tool)
     [[ ${1-} != -- ]] || shift
+    [[ ! -f $here/$component/network-project ]] || network_tool "$@"
     # podman reads a colon in -v as the end of the host path.
     [[ $PWD != *:* ]] ||
         die "cannot mount $PWD: the directory name contains a colon; run from another directory"

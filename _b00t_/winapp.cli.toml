@@ -7,5 +7,5 @@ install = ""
 version = "b00t-cli --version"
 version_regex = "\\d+\\.\\d+\\.\\d+"
 
-entangled_cli = ["kicad-cli.cli"]
+entangled_cli = ["kicad-cli.cli", "partreel.cli"]
 entangled_mcp = ["windows-mcp.mcp", "mcp-for-blender.mcp", "kicad-mcp.mcp"]

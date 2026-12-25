@@ -211,6 +211,24 @@ touch "$tmp/c:d/board.kicad_pro"
 run "$tmp/c:d" "$script" mcp kicad-mcp
 refused mcp_project_with_a_colon "contains a colon"
 
+# A `network-project` tool is online, so it too sees only a project folder.
+fetch_image=localhost/b00t/partreel:current
+fetched() { # fetched <name> <folder> <tool args…>
+    local name=$1 dir=$2
+    shift 2
+    argv "$name" run --rm --network=private "$keep_id" -v "$dir:/work" -w /work \
+        "$fetch_image" "$@"
+}
+
+run "$project" "$script" tool partreel -- add jst_ph_4pin
+fetched network_tool_mounts_the_project "$project" add jst_ph_4pin
+
+WINAPP_PROJECT_DIR="$project" run "$work" "$script" tool partreel -- search "jst ph"
+fetched network_tool_dir_override "$project" search "jst ph"
+
+run "$work" "$script" tool partreel -- add jst_ph_4pin
+refused network_tool_needs_a_project "no *.kicad_pro" WINAPP_PROJECT_DIR
+
 # The just recipes pass their arguments through unchanged.
 if command -v just >/dev/null; then
     recipe() { run "$work" just --justfile "$recipes" "$@"; }

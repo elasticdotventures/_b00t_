@@ -9,4 +9,5 @@ members = [
     "windows-mcp.mcp",
     "mcp-for-blender.mcp",
     "kicad-mcp.mcp",
+    "partreel.cli",
 ]
