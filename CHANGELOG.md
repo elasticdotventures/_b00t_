@@ -53,6 +53,28 @@ All notable changes to this project will be documented in this file.
 - Update l3dg3rr upstream to 1d8588f
 - Batch-2 gap verification — k0mmand3r, redis, MCP, skills, rust
 
+## [0.11.0] - 2026-12-24
+
+### 🚀 Features
+
+- A2A v1 convergence — new opt-in `b00t-a2a` and `b00t-workboard` crates
+  (#1385). Standard A2A v1 wire (official a2a-rs SDK) with b00t extensions
+  (gossip membership, claim/dedup routing): the `A2A-Version: 1.0` header is
+  now mandatory and JSON-RPC methods are PascalCase. The legacy
+  `b00t-c0re-a2a` `POST /task` wire is unchanged for backward compatibility.
+
+### 🐛 Bug Fixes
+
+- *(node)* Renew short leases before expiry and release on setup errors (#1383).
+- *(learn)* `b00t learn` no longer substring-matches in reverse and returns
+  empty on a miss (#1384).
+
+### 🔒 Security
+
+- **NOTE:** The A2A and workboard servers are unauthenticated and default to
+  loopback. Do not bind them to non-loopback addresses until auth lands
+  (follow-up).
+
 ## [0.8.0] - 2026-05-06
 
 ### 🚀 Features
