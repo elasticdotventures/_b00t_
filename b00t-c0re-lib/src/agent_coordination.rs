@@ -346,6 +346,7 @@ pub struct RegistryReport {
 /// Local hostname without pulling in a new crate.
 pub fn local_hostname() -> String {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
@@ -388,7 +389,7 @@ pub fn listening_local_services() -> Vec<String> {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::Path::new("ports/registry.tsv").to_string());
+        .unwrap_or_else(|| std::path::PathBuf::from("ports/registry.tsv"));
     let rows: Vec<Vec<String>> = std::fs::read_to_string(&registry_path)
         .map(|contents| {
             contents

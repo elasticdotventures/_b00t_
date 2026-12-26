@@ -1221,7 +1221,7 @@ fn is_private_host_literal(host: &str) -> bool {
             || (octets[0] == 100 && (64..=127).contains(&octets[1]));
     }
     if let Ok(v6) = host.parse::<std::net::Ipv6Addr>() {
-        return v6.is_loopback() || v6.is_unicate_link_local() || v6.is_unicate_unique_local();
+        return v6.is_loopback() || v6.is_unicast_link_local() || v6.is_unique_local();
     }
     false
 }

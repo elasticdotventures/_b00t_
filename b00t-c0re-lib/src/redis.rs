@@ -416,9 +416,10 @@ impl RedisComms {
         let info = ConnectionInfo {
             addr: ConnectionAddr::Tcp(config.host.clone(), config.port),
             redis: RedisConnectionInfo {
-                db: u32::from(config.database),
+                db: i64::from(config.database),
                 username: None,
                 password: config.password.clone(),
+                ..Default::default()
             },
         };
         let client = Client::open(info).context("Failed to create Redis client")?;
