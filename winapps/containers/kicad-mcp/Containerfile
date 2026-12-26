@@ -1,0 +1,16 @@
+# KiCad MCP server (kicad-mcp-pro, AGPL-3.0, from PyPI) on the official KiCad
+# image. KiCad 11 has no pcbnew module; the server works on the project files and
+# drives kicad-cli. Build: just winapp build kicad-mcp [server version]
+ARG KICAD=11.0.0-rc1
+ARG VERSION=4.38.0
+FROM docker.io/kicad/kicad:${KICAD}
+ARG VERSION
+USER root
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_LINK_MODE=copy
+RUN uv venv --python 3.13 /opt/venv && uv pip install --python /opt/venv/bin/python "kicad-mcp-pro==${VERSION}"
+# HOME stays /home/kicad: that is where the image keeps KiCad's library tables.
+ENV KICAD_MCP_PROFILE=full KICAD_MCP_OPERATING_MODE=readonly \
+    KICAD_MCP_PROJECT_DIR=/work KICAD_MCP_WORKSPACE_ROOT=/work
+USER 1000
+ENTRYPOINT ["/opt/venv/bin/kicad-mcp-pro"]

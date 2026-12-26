@@ -179,7 +179,7 @@ mod tests {
             r"C:\Program Files\KiCad\{version}\bin\kicad-cli.exe"
         );
         assert_eq!(find_spec(&specs, "blender").unwrap().min_version, "5.3.1");
-        assert_eq!(find_spec(&specs, "kicad").unwrap().min_version, "9.0.0");
+        assert_eq!(find_spec(&specs, "kicad").unwrap().min_version, "11.0.0");
         assert!(
             find_spec(&specs, "nope")
                 .unwrap_err()

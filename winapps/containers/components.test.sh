@@ -180,6 +180,55 @@ argv addon_install_apply run --rm --network=none "$keep_id" \
     -e BLENDERMCP_ADDONS_DIR=/addons -v "$applied:/addons" "$mcp_image" install-addon
 [[ -d $applied ]] || fail addon_install_apply "did not create $applied"
 
+# A component with an `mcp-project` file sees one project folder and no network.
+project_image=localhost/b00t/kicad-mcp:current
+project="$tmp/my board"
+mkdir "$project" "$tmp/no board"
+touch "$project/board.kicad_pro"
+
+served() { # served <name> <mode> <folder>
+    argv "$1" run -i --rm --network=none "$keep_id" -v "$3:/work" -w /work \
+        -e "KICAD_MCP_OPERATING_MODE=$2" "$project_image"
+}
+
+run "$project" "$script" mcp kicad-mcp
+served mcp_project_is_offline_and_read_only readonly "$project"
+
+KICAD_MCP_OPERATING_MODE=write run "$project" "$script" mcp kicad-mcp
+served mcp_project_write_is_opt_in write "$project"
+
+WINAPP_PROJECT_DIR="$project" run "$work" "$script" mcp kicad-mcp
+served mcp_project_dir_override readonly "$project"
+
+run "$tmp/no board" "$script" mcp kicad-mcp
+refused mcp_project_needs_a_project "no *.kicad_pro" WINAPP_PROJECT_DIR
+
+WINAPP_PROJECT_DIR="$tmp/absent" run "$work" "$script" mcp kicad-mcp
+refused mcp_project_dir_must_exist "no *.kicad_pro"
+
+mkdir "$tmp/c:d"
+touch "$tmp/c:d/board.kicad_pro"
+run "$tmp/c:d" "$script" mcp kicad-mcp
+refused mcp_project_with_a_colon "contains a colon"
+
+# A `network-project` tool is online, so it too sees only a project folder.
+fetch_image=localhost/b00t/partreel:current
+fetched() { # fetched <name> <folder> <tool args…>
+    local name=$1 dir=$2
+    shift 2
+    argv "$name" run --rm --network=private "$keep_id" -v "$dir:/work" -w /work \
+        "$fetch_image" "$@"
+}
+
+run "$project" "$script" tool partreel -- add jst_ph_4pin
+fetched network_tool_mounts_the_project "$project" add jst_ph_4pin
+
+WINAPP_PROJECT_DIR="$project" run "$work" "$script" tool partreel -- search "jst ph"
+fetched network_tool_dir_override "$project" search "jst ph"
+
+run "$work" "$script" tool partreel -- add jst_ph_4pin
+refused network_tool_needs_a_project "no *.kicad_pro" WINAPP_PROJECT_DIR
+
 # The just recipes pass their arguments through unchanged.
 if command -v just >/dev/null; then
     recipe() { run "$work" just --justfile "$recipes" "$@"; }

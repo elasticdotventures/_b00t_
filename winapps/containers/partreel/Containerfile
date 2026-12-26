@@ -1,0 +1,11 @@
+# Fetch parts from PartReel (https://github.com/mingyo186/partreel, code MIT,
+# part files CC-BY-4.0) into a KiCad project. Only its standard-library fetch
+# module is used, at a pinned commit. Build: just winapp build partreel [commit]
+ARG VERSION=727317920912f655720376db0d4dfe6ed7aa06bd
+FROM docker.io/library/python:3.13-slim
+ARG VERSION
+ADD https://raw.githubusercontent.com/mingyo186/partreel/${VERSION}/plugin/partreel_fetch/core.py /opt/partreel/partreel_core.py
+COPY partreel.py /opt/partreel/partreel.py
+RUN chmod -R a+rX /opt/partreel
+USER 1000
+ENTRYPOINT ["python3", "/opt/partreel/partreel.py"]

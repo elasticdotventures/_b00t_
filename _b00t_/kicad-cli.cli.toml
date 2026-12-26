@@ -1,0 +1,10 @@
+[b00t]
+name = "kicad-cli"
+type = "cli"
+hint = "Headless KiCad (podman component): DRC, Gerbers, STEP, GLB on the current directory. Build first: just winapp build kicad-cli"
+desires = "latest"
+install = "just winapp build kicad-cli"
+version = "just winapp tool kicad-cli -- version"
+version_regex = "\\d+\\.\\d+\\.\\d+"
+
+entangled_cli = ["winapp.cli"]

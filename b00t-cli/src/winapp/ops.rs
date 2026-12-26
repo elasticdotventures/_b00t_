@@ -327,7 +327,7 @@ mod tests {
     fn installed() -> FakeHost {
         let mut host = FakeHost::default();
         host.present.insert(PathBuf::from(
-            "/c/Program Files/KiCad/9.0/bin/kicad-cli.exe",
+            "/c/Program Files/KiCad/11.0/bin/kicad-cli.exe",
         ));
         host
     }
@@ -423,11 +423,11 @@ mod tests {
     #[test]
     fn state_reports_installed_version() {
         let host = installed();
-        host.reply(0, "9.0.0\r\n", &[]);
+        host.reply(0, "11.0.0\r\n", &[]);
         let State::Installed(v) = state(&kicad(), &host).unwrap() else {
             panic!("not installed");
         };
-        assert_eq!(v.to_string(), "9.0.0");
+        assert_eq!(v.to_string(), "11.0.0");
         assert_eq!(host.calls.borrow()[0].1, ["version"]);
     }
 
@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn state_unverified_when_version_unreadable() {
-        for (code, stdout) in [(1, ""), (0, "no digits"), (1, "9.0.0")] {
+        for (code, stdout) in [(1, ""), (0, "no digits"), (1, "11.0.0")] {
             let host = installed();
             host.reply(code, stdout, &[]);
             let got = state(&kicad(), &host).unwrap();
@@ -454,9 +454,9 @@ mod tests {
     #[test]
     fn health_substitutes_out_and_fixture() {
         let host = installed();
-        host.reply(0, "9.0.0\r\n", &[]);
+        host.reply(0, "11.0.0\r\n", &[]);
         host.reply(0, "", &["smoke-F_Cu.gtl"]);
-        assert_eq!(check(&host).unwrap().to_string(), "9.0.0");
+        assert_eq!(check(&host).unwrap().to_string(), "11.0.0");
 
         let dir = host.temp_dirs.borrow()[0].clone();
         let out = host.to_win(&dir).unwrap();
@@ -478,7 +478,7 @@ mod tests {
     #[test]
     fn health_fails_without_output() {
         let host = installed();
-        host.reply(0, "9.0.0", &[]);
+        host.reply(0, "11.0.0", &[]);
         host.reply(0, "", &[]);
         let err = format!("{:#}", check(&host).unwrap_err());
         for part in ["kicad", "smoke", "smoke-F_Cu.gtl"] {
@@ -490,7 +490,7 @@ mod tests {
     #[test]
     fn health_fails_on_smoke_exit_code() {
         let host = installed();
-        host.reply(0, "9.0.0", &[]);
+        host.reply(0, "11.0.0", &[]);
         host.reply(3, "", &["smoke-F_Cu.gtl"]);
         let err = format!("{:#}", check(&host).unwrap_err());
         assert!(err.contains("kicad: smoke") && err.contains('3'), "{err}");
@@ -500,13 +500,13 @@ mod tests {
     fn health_fails_without_running_smoke_unless_installed() {
         let missing = FakeHost::default();
         let err = format!("{:#}", check(&missing).unwrap_err());
-        assert!(err.contains("kicad") && err.contains("9.0"), "{err}");
+        assert!(err.contains("kicad") && err.contains("11.0"), "{err}");
 
         let wrong = installed();
         wrong.reply(0, "8.0.9", &[]);
         let err = format!("{:#}", check(&wrong).unwrap_err());
         assert!(
-            err.contains("9.0.0 or newer") && err.contains("8.0.9"),
+            err.contains("11.0.0 or newer") && err.contains("8.0.9"),
             "{err}"
         );
         assert_eq!(wrong.calls.borrow().len(), 1);
@@ -515,9 +515,9 @@ mod tests {
     #[test]
     fn health_uses_fresh_directory() {
         let host = installed();
-        host.reply(0, "9.0.0", &[]);
+        host.reply(0, "11.0.0", &[]);
         host.reply(0, "", &["smoke-F_Cu.gtl"]);
-        host.reply(0, "9.0.0", &[]);
+        host.reply(0, "11.0.0", &[]);
         host.reply(0, "", &[]);
         check(&host).unwrap();
         assert!(check(&host).is_err());
@@ -558,8 +558,7 @@ mod tests {
         assert!(host.calls.borrow().is_empty());
     }
 
-    const VERSIONS: &str =
-        "Found KiCad [KiCad.KiCad]\r\nVersion\r\n-------\r\n10.0.9\r\n9.0.9\r\n9.0.10\r\n9.0.0\r\n";
+    const VERSIONS: &str = "Found KiCad [KiCad.KiCad]\r\nVersion\r\n-------\r\n10.0.9\r\n11.0.9\r\n11.0.10\r\n12.0.0\r\n";
     const INSTALL: [&str; 7] = [
         "winget",
         "install",
@@ -567,7 +566,7 @@ mod tests {
         "KiCad.KiCad",
         "-e",
         "--version",
-        "9.0.10",
+        "11.0.10",
     ];
     const TRANSCRIPT: &str = "> winget install\r\nlog: C:\\old.log\r\nSuccessfully installed\r\nlog: C:\\x\\admin.log\r\n";
 
@@ -586,25 +585,24 @@ mod tests {
 
     #[test]
     fn picks_numerically_newest_patch() {
-        assert_eq!(pick_version(VERSIONS, "9.0.0").as_deref(), Some("9.0.10"));
+        assert_eq!(pick_version(VERSIONS, "11.0.0").as_deref(), Some("11.0.10"));
         assert_eq!(pick_version(VERSIONS, "8.0.0"), None);
     }
 
     #[test]
     fn pick_version_reads_only_the_list_and_skips_prereleases() {
-        let text =
-            "Found Tool 9.0.99 [a.b]\r\nVersion\r\n-------\r\n9.0.1\r\n9.0.1-1\r\n9.0.2-rc1\r\n";
-        assert_eq!(pick_version(text, "9.0.0").as_deref(), Some("9.0.1-1"));
+        let text = "Found Tool 11.0.99 [a.b]\r\nVersion\r\n-------\r\n11.0.1\r\n11.0.1-1\r\n11.0.2-rc1\r\n";
+        assert_eq!(pick_version(text, "11.0.0").as_deref(), Some("11.0.1-1"));
     }
 
     #[test]
     fn plan_is_present_when_installed() {
         let host = installed();
-        host.reply(0, "9.0.0\r\n", &[]);
+        host.reply(0, "11.0.0\r\n", &[]);
         let InstallPlan::Present(v) = plan_install(&kicad(), &host).unwrap() else {
             panic!("not present");
         };
-        assert_eq!(v.to_string(), "9.0.0");
+        assert_eq!(v.to_string(), "11.0.0");
         assert_eq!(host.calls.borrow().len(), 1);
     }
 
@@ -634,7 +632,7 @@ mod tests {
         host.reply(1, "", &[]);
         one_line(
             plan_install(&kicad(), &host).unwrap_err(),
-            &["kicad: install", "9.0", "exit 1"],
+            &["kicad: install", "11.0", "exit 1"],
         );
         assert_eq!(host.calls.borrow().len(), 1);
     }
@@ -645,7 +643,7 @@ mod tests {
         host.reply(0, "8.0.9", &[]);
         one_line(
             plan_install(&kicad(), &host).unwrap_err(),
-            &["kicad: install", "9.0.0 or newer", "8.0.9"],
+            &["kicad: install", "11.0.0 or newer", "8.0.9"],
         );
         assert_eq!(host.calls.borrow().len(), 1);
     }
@@ -656,7 +654,7 @@ mod tests {
         host.reply(0, "Version\r\n-------\r\n10.0.9\r\n", &[]);
         one_line(
             plan_install(&kicad(), &host).unwrap_err(),
-            &["kicad: install", "9.0", "KiCad.KiCad"],
+            &["kicad: install", "11.0", "KiCad.KiCad"],
         );
     }
 
@@ -674,7 +672,7 @@ mod tests {
     fn apply_returns_transcript_and_rechecks() {
         let host = installed();
         host.reply(0, TRANSCRIPT, &[]);
-        host.reply(0, "9.0.10", &[]);
+        host.reply(0, "11.0.10", &[]);
         assert_eq!(apply(&host).unwrap().as_deref(), Some(r"C:\x\admin.log"));
 
         let calls = host.calls.borrow();
@@ -700,7 +698,7 @@ mod tests {
     fn apply_lets_stderr_of_the_elevated_command_through() {
         let host = installed();
         host.reply(0, TRANSCRIPT, &[]);
-        host.reply(0, "9.0.10", &[]);
+        host.reply(0, "11.0.10", &[]);
         apply(&host).unwrap();
         // Only the elevated command (call 0), not the version query.
         assert_eq!(*host.shown_stderr.borrow(), [0]);
@@ -718,7 +716,7 @@ mod tests {
 
         let host = installed();
         host.reply(0, "", &[]);
-        host.reply(0, "9.0.10", &[]);
+        host.reply(0, "11.0.10", &[]);
         assert_eq!(apply(&host).unwrap(), None);
     }
 
@@ -728,7 +726,7 @@ mod tests {
         host.reply(0, TRANSCRIPT, &[]);
         one_line(
             apply(&host).unwrap_err(),
-            &["kicad: install", "9.0", "no executable", r"C:\x\admin.log"],
+            &["kicad: install", "11.0", "no executable", r"C:\x\admin.log"],
         );
     }
 }

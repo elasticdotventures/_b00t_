@@ -1,0 +1,13 @@
+[b00t]
+name = "engineering-3d"
+type = "stack"
+hint = "3D design on a Windows test/dev node: desktop control, Blender over MCP, the winapp runner headless KiCad and KiCad over MCP"
+
+members = [
+    "winapp.cli",
+    "kicad-cli.cli",
+    "windows-mcp.mcp",
+    "mcp-for-blender.mcp",
+    "kicad-mcp.mcp",
+    "partreel.cli",
+]

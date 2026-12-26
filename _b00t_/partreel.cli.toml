@@ -1,0 +1,11 @@
+[b00t]
+name = "partreel"
+type = "cli"
+hint = "Add a PartReel symbol and footprint to a KiCad project (online podman component). Run from the project folder: just winapp tool partreel -- search <words> | add <id>. Build first: just winapp build partreel"
+desires = "latest"
+install = "just winapp build partreel"
+version = "podman image inspect localhost/b00t/partreel:current --format {{.Id}}"
+version_regex = "[0-9a-f]{12}"
+
+entangled_cli = ["winapp.cli"]
+entangled_mcp = ["kicad-mcp.mcp"]
