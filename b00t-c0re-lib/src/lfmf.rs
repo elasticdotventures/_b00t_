@@ -469,53 +469,33 @@ impl LfmfSystem {
             .split("---\n")
             .filter(|s| !s.trim().is_empty())
             .collect();
-        let query_lower = query.to_lowercase();
-
+        let query_lower = query.trim().to_lowercase();
+        if query_lower.is_empty() || max_results == 0 {
+            return Ok(Vec::new());
+        }
+        let query_words: Vec<&str> = query_lower.split_whitespace().collect();
         let mut matches: Vec<(String, f32)> = Vec::new();
 
-        // Search for similar patterns
-        for lesson in &lessons {
+        for lesson in lessons {
             let lesson_lower = lesson.to_lowercase();
             let mut score = 0.0;
 
-            // Direct match bonus
+            // Prefer the complete phrase, then allow partial terms in the
+            // lesson. Reverse containment made a single "a" match "macaw".
             if lesson_lower.contains(&query_lower) {
                 score += 1.0;
             }
-
-            // Word-level matching
-            let query_words: Vec<&str> = query_lower.split_whitespace().collect();
-            let lesson_words: Vec<&str> = lesson_lower.split_whitespace().collect();
-
-            let mut word_matches = 0;
-            for query_word in &query_words {
-                if query_word.len() > 2 {
-                    for lesson_word in &lesson_words {
-                        if lesson_word.contains(query_word) || query_word.contains(lesson_word) {
-                            word_matches += 1;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if word_matches > 0 {
-                score += (word_matches as f32) / (query_words.len() as f32);
-            }
-
+            let word_matches = query_words
+                .iter()
+                .filter(|&&word| word.len() > 2 && lesson_lower.contains(word))
+                .count();
+            score += word_matches as f32 / query_words.len() as f32;
             if score > 0.0 {
                 matches.push((lesson.trim().to_string(), score));
             }
         }
 
-        if matches.is_empty() {
-            return Ok(vec![format!(
-                "No similar patterns found for: {}\n💡 Record this pattern with: lfmf {} \"<topic>: <solution>\"",
-                query, tool
-            )]);
-        }
-
-        // Sort by score descending and format results
+        // An empty vector is a miss. The caller owns any user-facing hint.
         matches.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
 
         Ok(matches

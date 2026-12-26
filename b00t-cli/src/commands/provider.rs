@@ -1769,12 +1769,14 @@ async fn handle_runpod(cmd: RunpodSubCommands) -> Result<()> {
         }
         RunpodSubCommands::Status { id } => {
             let pod = client.get_pod(&id, Default::default()).await?;
-            println!("{}", fmt_pod_status_line(&id, pod.desired_status, pod.cost_per_hr));
+            // 🤓 runpod-sdk 0.6.3: Pod.cost_per_hr is a plain f64 (the severed
+            // fork had modeled it Option); wrap for the Option-aware formatter.
+            println!("{}", fmt_pod_status_line(&id, pod.desired_status, Some(pod.cost_per_hr)));
         }
         RunpodSubCommands::List => {
             for p in client.list_pods(Default::default()).await? {
                 let st = p.desired_status.map(|s| format!("{s:?}")).unwrap_or_default();
-                println!("{}  {st}  {} /hr", p.id, fmt_cost(p.cost_per_hr));
+                println!("{}  {st}  {} /hr", p.id, fmt_cost(Some(p.cost_per_hr)));
             }
         }
         RunpodSubCommands::Stop { id, all } => {

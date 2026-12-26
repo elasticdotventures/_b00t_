@@ -140,6 +140,9 @@ contributes = ["opencode-gateway", "soup-of-the-day-routing"]
 production_cost_cake = 100
 retrieval_value_cake = 20
 
+# 🤓 SUNSET 2026-12-23 (operator ruling): fork submodule severed — capability
+# lives behind b00t-cli's feature-gated `runpod` feature on crates.io
+# runpod-sdk 0.6.3; fork archived as history. Datum: VENDOR-RUNPOD-SDK.tomllmd.
 [[b00t.map.entry]]
 name = "vendor/runpod-sdk"
 kind = "vendor-fork"

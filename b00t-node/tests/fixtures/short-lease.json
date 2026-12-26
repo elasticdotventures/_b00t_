@@ -1,0 +1,10 @@
+{
+  "node": "test-node",
+  "holder": "owner",
+  "contender": "peer",
+  "mem_mb": "32",
+  "cpu_milli": "100",
+  "ttl_s": "1",
+  "hold_ms": 1350,
+  "child": "/bin/cat"
+}

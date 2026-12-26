@@ -35,7 +35,6 @@ jobs:
       - name: Initialize l3dg3rr checkout
         working-directory: ${{ github.workspace }}
         run: |
-          git submodule update --init --recursive vendor/runpod-sdk
           # vendor/ledgrrr is a shared worktree on developer machines, not a submodule.
           git clone --recursive --branch main https://github.com/PromptExecution/ledgrrr.git vendor/ledgrrr
 
@@ -53,6 +52,20 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install pyshacl (ledgrrr validate_process tests shell out to the pyshacl CLI)
+        # Mirrors PromptExecution/ledgrrr's own ci.yml step: ubuntu-24.04
+        # marks /usr as externally-managed (PEP 668), so install into a venv
+        # and put its bin on PATH. Without this, the five
+        # validate_process::tests fail with "pyshacl subprocess: No such file
+        # or directory" (observed on _b00t_#1387, 2026-12-23; grievance G-054).
+        run: |
+          uv venv "$RUNNER_TEMP/shacl-venv"
+          uv pip install --python "$RUNNER_TEMP/shacl-venv/bin/python" pyshacl
+          echo "$RUNNER_TEMP/shacl-venv/bin" >> "$GITHUB_PATH"
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2

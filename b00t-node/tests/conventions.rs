@@ -351,3 +351,115 @@ fn ledger_admission_holds_across_processes() {
     assert_eq!(codes.iter().filter(|&&c| c == 0).count(), 4, "{codes:?}");
     assert_eq!(codes.iter().filter(|&&c| c == 75).count(), 4, "{codes:?}");
 }
+
+#[cfg(unix)]
+mod leased_run {
+    use super::{Ledger, NodeHome, fixture};
+    use std::io::{Read, Write};
+    use std::process::{Child, Command, Stdio};
+
+    fn command(dir: &tempfile::TempDir, nick: &str, action: &[&str]) -> Command {
+        let f = fixture("short-lease.json");
+        let field = |key: &str| f[key].as_str().unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_b00t-node"));
+        cmd.env_clear()
+            .env("HOME", dir.path())
+            .env("B00T_NODE_HOME", dir.path())
+            .env("B00T_NODE", field("node"))
+            .env("B00T_NODE_MEM_MB", field("mem_mb"))
+            .env("B00T_NODE_CPU_MILLI", field("cpu_milli"))
+            .args(["--nick", field(nick)])
+            .args(action)
+            .args([
+                "--mem-mb",
+                field("mem_mb"),
+                "--cpu-milli",
+                field("cpu_milli"),
+                "--ttl-s",
+                field("ttl_s"),
+            ]);
+        // Linux CI must not depend on a systemd user manager.
+        if cfg!(target_os = "macos") {
+            cmd.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+        } else {
+            cmd.env("PATH", dir.path());
+        }
+        cmd
+    }
+
+    // Read directly. A status command (or the next request) reaps dead
+    // holders and could hide a missing release.
+    fn snapshot(dir: &tempfile::TempDir) -> Ledger {
+        let path = NodeHome::new(dir.path()).leases_json();
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    fn start(dir: &tempfile::TempDir) -> Child {
+        let f = fixture("short-lease.json");
+        let mut holder = command(dir, "holder", &["run"])
+            .args(["--", f["child"].as_str().unwrap()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Wait for the child's echo, not a guess at how long startup took.
+        holder.stdin.as_mut().unwrap().write_all(b".").unwrap();
+        holder
+            .stdout
+            .as_mut()
+            .unwrap()
+            .read_exact(&mut [0])
+            .unwrap();
+        holder
+    }
+
+    #[test]
+    fn run_keeps_a_one_second_lease_until_the_child_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut holder = start(&dir);
+        let delay = fixture("short-lease.json")["hold_ms"].as_u64().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(delay));
+        let request = || {
+            command(&dir, "contender", &["lease", "request"])
+                .output()
+                .unwrap()
+        };
+        let competing = request();
+        let active = holder.try_wait().unwrap().is_none();
+        let exited = holder.wait_with_output().unwrap(); // closes stdin
+        assert!(active && exited.status.success(), "{exited:?}");
+        assert_eq!(competing.status.code(), Some(75), "{competing:?}");
+        assert!(snapshot(&dir).leases.is_empty());
+        let after = request();
+        assert!(after.status.success(), "{after:?}");
+    }
+
+    #[test]
+    fn failed_spawn_releases_the_lease() {
+        let dir = tempfile::tempdir().unwrap();
+        let failure = command(&dir, "holder", &["run"])
+            .env("PATH", dir.path()) // no taskpolicy wrapper on macOS
+            .arg("--")
+            .arg(dir.path().join("absent"))
+            .output()
+            .unwrap();
+        assert!(!failure.status.success());
+        assert!(snapshot(&dir).leases.is_empty());
+    }
+
+    #[test]
+    fn failed_grant_and_release_notices_report_both_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::File::create(dir.path().join("irc")).unwrap();
+        let failure = command(&dir, "holder", &["run"])
+            .arg("--")
+            .arg(dir.path().join("absent"))
+            .output()
+            .unwrap();
+        assert!(!failure.status.success());
+        assert!(snapshot(&dir).leases.is_empty());
+        let log = String::from_utf8_lossy(&failure.stderr);
+        assert!(log.contains("cleanup also failed"), "{log}");
+    }
+}

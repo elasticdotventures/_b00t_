@@ -53,6 +53,5 @@ b00t_init_required_submodules() {
     local worktree_dir="${1:?worktree_dir required}"
     git -C "${worktree_dir}" submodule update --init -- \
         vendor/ledgrrr \
-        vendor/runpod-sdk \
         vendor/embed-anything-b00t
 }

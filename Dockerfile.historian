@@ -85,7 +85,6 @@ COPY vendor/embed-anything-b00t/rust/ ./vendor/embed-anything-b00t/rust/
 COPY vendor/embed-anything-b00t/processors/ ./vendor/embed-anything-b00t/processors/
 COPY vendor/irontology-mcp/ ./vendor/irontology-mcp/
 COPY vendor/ledgrrr/crates/b00t-reflect-types/ ./vendor/ledgrrr/crates/b00t-reflect-types/
-COPY vendor/runpod-sdk/ ./vendor/runpod-sdk/
 COPY vendor/tomllm/ ./vendor/tomllm/
 
 RUN cargo chef prepare --recipe-path recipe.json
@@ -104,7 +103,6 @@ COPY --from=planner /build/recipe.json recipe.json
 # the reconstructed dummy tree otherwise).
 COPY vendor/embed-anything-b00t/rust/ ./vendor/embed-anything-b00t/rust/
 COPY vendor/embed-anything-b00t/processors/ ./vendor/embed-anything-b00t/processors/
-COPY vendor/runpod-sdk/ ./vendor/runpod-sdk/
 
 RUN cargo chef cook --release --recipe-path recipe.json
 
@@ -151,7 +149,6 @@ COPY vendor/embed-anything-b00t/rust/ ./vendor/embed-anything-b00t/rust/
 COPY vendor/embed-anything-b00t/processors/ ./vendor/embed-anything-b00t/processors/
 COPY vendor/irontology-mcp/ ./vendor/irontology-mcp/
 COPY vendor/ledgrrr/crates/b00t-reflect-types/ ./vendor/ledgrrr/crates/b00t-reflect-types/
-COPY vendor/runpod-sdk/ ./vendor/runpod-sdk/
 COPY vendor/tomllm/ ./vendor/tomllm/
 
 # Only the one binary this image ships — not b00t-cli's full `cargo install

@@ -1,12 +1,22 @@
 # b00t Vendor Datum — runpod-sdk (RunPod Rust SDK)
+# 🤓 SEVERANCE RECORD 2026-12-23: operator ruled the RunPod SDK dependency
+#    sunset/deprecated — "feature gate away, don't remove it, just don't make
+#    it required to compile or blocking." Upstream absorbed the fork's
+#    nullable-field fix in v0.4.0 ("fix: rundpod rest api can return partial"
+#    f89f642d; PR #4 closed unmerged as superseded), so the fork submodule and
+#    the root [patch.crates-io] redirect are removed and b00t-cli now pins
+#    crates.io runpod-sdk 0.6.3 behind the feature-gated `runpod` feature
+#    (default off — the default build never requires it). The fork repo stays
+#    archived as history; nothing was thrown away. This datum is now the
+#    historical record of the vendoring era plus the severance.
 # 🤓 Canonical upstream SDK: ernestas-poskus/runpod (crates.io: "runpod").
 #    Vendored via fork-fix-forward (see CLAUDE.md "Core Laws"): PromptExecution/runpod-sdk
 #    is a GitHub fork of ernestas-poskus/runpod carrying local fixes for fields upstream
 #    was missing at vendor time, pending upstream PR merge.
 #    Repo: github.com/ernestas-poskus/runpod (canonical) / github.com/PromptExecution/runpod-sdk (vendored fork)
 #    Language: Rust
-#    Path: vendor/runpod-sdk (git submodule; see .gitmodules)
-#    Consumer: b00t-cli/Cargo.toml — `runpod-sdk = { path = "../vendor/runpod-sdk" }`
+#    Path: (was vendor/runpod-sdk git submodule — severed 2026-12-23; now crates.io runpod-sdk 0.6.3)
+#    Consumer: b00t-cli/Cargo.toml — `runpod-sdk = { version = "0.6.3", optional = true }` (feature "runpod")
 #
 # What is it?
 #   The Rust client for the RunPod GPU cloud API (serverless endpoints +
@@ -28,22 +38,26 @@
 #     datum is the SDK-vendoring record.
 #     🤓 that provider datum's rust_version="0.1.30" predates vendoring
 #     (pre-submodule crates.io pin) — the actually-vendored tag is v0.3.1.
-#     Left unedited here to keep this change scoped to #778; flagged for a
-#     follow-up correction.
+#     Corrected by the severance PR (2026-12-23): rust_version is now 0.6.3,
+#     matching the crates.io pin that replaced the vendored fork.
 #   _b00t_/learn/runpod.md — tribal knowledge / lfmf entries for this SDK.
 #   b00t-cli/Cargo.toml — the path-dependency wiring and fork-fix-forward
 #     comment this datum formalizes.
 #
 # Build notes:
 #   No standalone build — library crate pulled in transitively when b00t-cli
-#   builds. To initialize: git submodule update --init vendor/runpod-sdk
-#   then cargo check -p runpod-sdk --manifest-path b00t-cli/Cargo.toml
+#   builds with --features runpod. To check: cargo check -p b00t-cli --features runpod
 #
 # Upstream tracking:
-#   Local fixes in the PromptExecution fork are intended to be upstreamed to
-#   ernestas-poskus/runpod via PR. Once merged and released, prefer switching
-#   b00t-cli/Cargo.toml's runpod-sdk dependency to the crates.io "runpod"
-#   release and retiring this vendored fork/submodule.
+#   COMPLETED 2026-12-23: upstream ernestas-poskus/runpod fixed partial API
+#   responses independently in v0.4.0 (f89f642d "fix: rundpod rest api can
+#   return partial"), absorbing the fork's local fixes; the fork's PR #4 was
+#   closed unmerged as superseded. b00t-cli's dependency moved to crates.io
+#   runpod-sdk 0.6.3 (last release before the 0.9.0 breaking "migrate REST
+#   client to RunPod API v2", so the existing gated call sites compile
+#   unchanged); the fork submodule is severed. Fork-fix-forward loop closed —
+#   nothing remains to upstream. Revival path, if ever needed: 0.10.x +
+#   API-v2 rewrite of commands/runpod.rs & commands/provider.rs.
 #
 # Security considerations:
 #   Auth via RUNPOD_API_KEY environment variable only — no credentials
@@ -53,33 +67,44 @@
 [b00t]
 name = "VENDOR-RUNPOD-SDK"
 type = "vendor"
-hint = "runpod-sdk — vendored fork of ernestas-poskus/runpod (canonical RunPod GPU cloud Rust SDK), local fixes pending upstream PR"
-
-[b00t.version]
-schema = 1
-content = "stable"
+hint = "runpod-sdk — SUNSET/severed 2026-12-23: was a vendored fork of ernestas-poskus/runpod; now crates.io runpod-sdk 0.6.3 behind b00t-cli's feature-gated `runpod` feature (default off); fork archived as history"
+# 🤓 2026-12-23: `[b00t.version]` table → string per BootDatum schema (the
+# table form fails `b00t datum validate`: "invalid type: map, expected a
+# string" — pre-existing repo-wide drift, e.g. AGENT-RECRUITMENT; fixed here
+# because this datum is the severance record and must validate clean).
+version = "stable"
 
 [b00t.vendor]
-path = "vendor/runpod-sdk"
+# 🤓 SEVERED 2026-12-23 (operator ruling: sunset/deprecated, feature-gated,
+#    not required to compile). Submodule + [patch.crates-io] redirect removed;
+#    b00t-cli takes crates.io runpod-sdk 0.6.3 (pre-API-v2-breaking-change) so
+#    the existing gated call sites compile unchanged. Fork repo stays archived.
+path = "crates.io:runpod-sdk@0.6.3"
 upstream = "https://github.com/ernestas-poskus/runpod"
 fork = "https://github.com/PromptExecution/runpod-sdk"
 branch = "main"
-# Not a standalone binary — consumed as a Cargo path dependency by b00t-cli.
-# No separate build/install step; building b00t-cli builds this transitively.
-build_command = "cargo check -p runpod-sdk --manifest-path b00t-cli/Cargo.toml"
-health_check = "git submodule status vendor/runpod-sdk"
-required_tools = ["rustc", "cargo", "git"]
+status = "severed-sunset"
+# Not a standalone binary — consumed as an optional crates.io dependency of b00t-cli.
+# No separate build/install step; `--features runpod` builds it transitively.
+build_command = "cargo check -p b00t-cli --features runpod"
+health_check = "cargo metadata --format-version 1 --manifest-path Cargo.toml >/dev/null && grep -q 'name = \"runpod-sdk\"' Cargo.lock"
+required_tools = ["rustc", "cargo"]
 
 [b00t.maintenance]
-update_frequency = "monthly"
-# review_required=true: fork carries local fixes pending an upstream PR merge —
-# re-check periodically whether upstream ernestas-poskus/runpod has absorbed
-# them and the fork/path-dependency can be dropped for the crates.io release.
-review_required = true
+update_frequency = "never"
+# review_required=false: severance complete — upstream absorbed the fork's fix
+# in v0.4.0; the dependency is a plain crates.io pin now. Re-review only if the
+# RunPod capability is revived (then: 0.10.x + API-v2 migration of the gated
+# call sites).
+review_required = false
 
 [[references]]
 name = "ernestas-poskus/runpod (canonical upstream SDK)"
 url = "https://github.com/ernestas-poskus/runpod"
+
+[[references]]
+name = "crates.io runpod-sdk (successor dependency; 0.6.3 pin)"
+url = "https://crates.io/crates/runpod-sdk/0.6.3"
 
 [[references]]
 name = "PromptExecution/runpod-sdk (vendored fork with local fixes)"
@@ -90,8 +115,8 @@ name = "b00t-cli consumer: Cargo.toml path dependency"
 url = "https://github.com/elasticdotventures/_b00t_/blob/main/b00t-cli/Cargo.toml"
 
 # b00t:map v1
-# summary: Vendored runpod-sdk (PromptExecution fork of canonical ernestas-poskus/runpod) — GPU cloud Rust SDK backing b00t-cli's RunPod provider commands
-# tags: runpod, sdk, vendor, gpu, cloud, rust, fork-fix-forward
+# summary: runpod-sdk — SUNSET (2026-12-23): severed from vendored fork to crates.io 0.6.3, feature-gated in b00t-cli (`--features runpod`), default build never requires it; fork archived as history
+# tags: runpod, sdk, vendor, gpu, cloud, rust, sunset, feature-gated, fork-fix-forward-closed
 # tier: ch0nky
-# cmds: cargo check -p runpod-sdk --manifest-path b00t-cli/Cargo.toml
+# cmds: cargo check -p b00t-cli --features runpod
 # complexity: 2

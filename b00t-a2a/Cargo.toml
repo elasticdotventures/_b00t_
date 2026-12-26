@@ -1,0 +1,39 @@
+[package]
+name = "b00t-a2a"
+description = "A2A-protocol-compliant agent coordination: standard A2A v1 wire (official a2a-rs SDK) + b00t extensions (gossip membership carrying AgentCard URLs, claim/dedup routing). See docs/B00T-A2A-DESIGN.md."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# Standard A2A wire — official Rust SDK (a2aproject/a2a-rs). Published with
+# the -lf suffix; lib names are a2a / a2a_client / a2a_server.
+a2a = { package = "a2a-lf", version = "0.4" }
+a2a-client = { package = "a2a-client-lf", version = "0.3" }
+a2a-server = { package = "a2a-server-lf", version = "0.6" }
+
+# Salvage: PK-atomic claim/dedup semantics from Rungs 0-2 (SQLite broker,
+# WAL + synchronous=NORMAL). Wrapped as an executor gate in src/dedup.rs.
+b00t-workboard = { path = "../b00t-workboard" }
+
+# Salvage: epidemic membership logic ported from b00t-lib-chat/src/gossip.rs
+# (self-contained port; no dependency on that crate's mesh/ufo_types).
+
+# Support
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+futures = "0.3"
+axum = "0.8"
+
+# 🤓 TDD note: tests/eval.rs holds the hermetic gates G1-G4 (see design doc).
+# No dev-dependencies beyond what the crate already carries — gates are
+# deterministic (bounded gossip fanout, seeded claims), zero flake.
+
+[lints]
+workspace = true

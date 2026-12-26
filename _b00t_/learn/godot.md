@@ -12,3 +12,9 @@ export-pack-fallback: The godot --export-pack command can crash with core dump. 
 
 ---
 datum-verification: godot was never at /usr/bin — verify paths before writing datums. Extract binary from builder image; 'just screenshot <scene>' gives deploy-free UX PNGs.
+
+---
+export templates tpz prefix: Godot's export_templates.tpz nests every file under a templates/ prefix; the editor's own installer strips it (reads version.txt's directory) so the canonical layout is a flat <version-dir>/ios.zip. A raw unzip -d keeps the prefix and the editor cannot find the templates — extract to a scratch dir and hoist.
+
+---
+window_input vs parse_input_event: Window.window_input fires only for DisplayServer/OS-level input, never for Input.parse_input_event. Any per-tap state reset wired to window_input (e.g. a tap-dedup flag) silently starves virtual/test input — reset such state at the node level (_unhandled_input), gated on whether the window layer saw the press.

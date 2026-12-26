@@ -108,8 +108,9 @@ install_from_source() {
         exit 1
     fi
 
-    # b00t-cli's only submodule path-dependency; other path deps are in-tree workspace members.
-    (cd "$src_dir/src" && git submodule update --init --depth 1 vendor/runpod-sdk 2>/dev/null || true)
+    # 🤓 2026-12-23: no submodule path-deps remain for the source-build fallback —
+    # b00t-cli's runpod-sdk dep moved to crates.io (feature-gated, sunset);
+    # all other path deps are in-tree workspace members.
 
     printf '%b\n' "${BLUE}🔨 Building b00t-cli + b00t-mcp (this can take several minutes)...${NC}"
     if ! (cd "$src_dir/src" && cargo install --path b00t-cli --root "$src_dir/out" --force --quiet); then

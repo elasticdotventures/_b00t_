@@ -899,9 +899,25 @@ mod tests {
 
     #[test]
     fn test_stack_commands_exist() {
+        // 🤓 Guaranteed-absent path: a hardcoded "/tmp/nonexistent" is a
+        // pollution magnet — observed 2026-12-22, a stray file at that path
+        // turned `read_dir` into Err(NotADirectory) and failed this test on
+        // an otherwise clean tree. A pid-scoped temp path can never
+        // pre-exist; `get_expanded_path` then exercises its graceful
+        // fallback (local machines) or empty-dir (clean CI) paths.
+        let absent = std::env::temp_dir().join(format!(
+            "b00t-cli-stack-test-{}-nonexistent",
+            std::process::id()
+        ));
+        assert!(
+            !absent.exists(),
+            "test precondition: {} must be absent",
+            absent.display()
+        );
+
         // Test list command
         let list_cmd = StackCommands::List { json: false };
-        let result = list_cmd.execute("/tmp/nonexistent");
+        let result = list_cmd.execute(absent.to_str().expect("utf-8 path"));
         assert!(result.is_ok()); // Should handle non-existent dir gracefully
 
         // Test validate command
@@ -909,7 +925,7 @@ mod tests {
             name: None,
             all: false,
         };
-        let result = validate_cmd.execute("/tmp/nonexistent");
+        let result = validate_cmd.execute(absent.to_str().expect("utf-8 path"));
         assert!(result.is_err()); // Should error when no name or --all provided
     }
 }

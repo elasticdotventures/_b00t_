@@ -36,7 +36,7 @@ jobs:
       - name: Initialize required submodules (incl. nested ledgrrr)
         run: |
           set -euo pipefail
-          git submodule update --init --depth 1 vendor/runpod-sdk vendor/embed-anything-b00t vendor/b00tyverse
+          git submodule update --init --depth 1 vendor/embed-anything-b00t vendor/b00tyverse
           git -C vendor/b00tyverse submodule update --init --depth 1 ledgrrr
 
       - name: Set up Just command runner
