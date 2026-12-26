@@ -2202,6 +2202,7 @@ fn load_role_hint(role_name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use b00t_c0re_lib::redis::AgentStatus;
     use super::{
         build_enriched_description, build_ralph_command_args, build_shell_ralph_command_args,
         discover_agent_for_task, resolve_ralph_task_id, score_agent_for_task, uses_shell_ralph,
@@ -2549,7 +2550,7 @@ mod tests {
         let cache = dir.path().join("cards");
         std::fs::create_dir_all(&cache).unwrap();
         let key = b"abcdef0123456789abcdef0123456789".to_vec();
-        let now = 10_000;
+        let now = super::now_unix(); // read_gossip_cache compares against the wall clock
 
         // valid: signed, unexpired
         let mut valid = gossip_wire_card("fresh", 45, now);
