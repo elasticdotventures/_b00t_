@@ -64,7 +64,7 @@ fn check_version(name: &str) -> Value {
 /// back to local `_b00t_/*.agent.toml` when it's unreachable.
 fn check_redis_agent_registry() -> Value {
     let start = Instant::now();
-    let reachable = RedisComms::new(RedisConfig::default(), "doctor-probe".into())
+    let reachable = RedisComms::new(RedisConfig::from_env_or_default(), "doctor-probe".into())
         .map(|c| c.is_available())
         .unwrap_or(false);
     json!({

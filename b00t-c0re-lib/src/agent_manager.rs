@@ -576,7 +576,7 @@ impl AgentManager {
 
 impl Default for AgentManager {
     fn default() -> Self {
-        Self::new(RedisConfig::default())
+        Self::new(RedisConfig::from_env_or_default())
     }
 }
 
