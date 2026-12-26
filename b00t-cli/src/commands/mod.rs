@@ -75,6 +75,7 @@ pub mod validate;
 pub mod version;
 pub mod viz;
 pub mod whatismy;
+pub mod winapp;
 pub mod zellij;
 pub use python::PythonCommands;
 pub use zellij::ZellijCommand;

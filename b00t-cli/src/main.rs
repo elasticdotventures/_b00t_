@@ -498,6 +498,8 @@ The system will:
         #[clap(subcommand)]
         k8s_command: K8sCommands,
     },
+    #[clap(about = "Install and drive Windows apps from WSL")]
+    Winapp(b00t_cli::commands::winapp::WinappArgs),
     #[clap(about = "Session management")]
     Session {
         #[clap(subcommand)]
@@ -2730,6 +2732,10 @@ async fn main() {
                 std::process::exit(1);
             }
         }
+        Some(Commands::Winapp(args)) => match args.execute() {
+            Ok(code) => std::process::exit(code),
+            Err(e) => die(1, format_args!("{e:#}")),
+        },
         Some(Commands::Session { session_command }) => {
             if let Err(e) = session_command.execute(&cli.path) {
                 eprintln!("Error: {}", e);
