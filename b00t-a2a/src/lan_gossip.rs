@@ -306,8 +306,8 @@ pub fn is_private_host(host: &str) -> bool {
                     return true;
                 }
                 let seg = v6.segments();
-                // Unique-local addresses fd00::/8.
-                (seg[0] & 0xfe00) == 0xfd00
+                // Unique-local addresses fc00::/7 (RFC 4193).
+                (seg[0] & 0xfe00) == 0xfc00
             }
         }
     } else {
@@ -792,15 +792,18 @@ impl LanGossipNode {
             }
             GossipMsg::Digest { node, entries } => {
                 self.remember_peer(Some(&node), from);
-                let missing = self.registry.missing_for(&entries, now);
-                if !missing.is_empty() {
-                    let cards: Vec<LanCard> = missing
-                        .iter()
-                        .filter_map(|id| self.registry.live(now).into_iter().find(|c| &c.agent_id == id))
-                        .collect();
-                    if !cards.is_empty() {
-                        let _ = self.send_msg(from, &GossipMsg::Cards { cards });
-                    }
+                // Reply with what the *requester* lacks or holds stale.
+                let theirs: HashMap<&str, u64> =
+                    entries.iter().map(|(id, g, _)| (id.as_str(), *g)).collect();
+                let cards: Vec<LanCard> = self
+                    .registry
+                    .live(now)
+                    .into_iter()
+                    .filter(|c| theirs.get(c.agent_id.as_str()).is_none_or(|g| *g < c.generation))
+                    .collect();
+                // Chunked to stay under MAX_PACKET_BYTES.
+                for chunk in cards.chunks(8) {
+                    let _ = self.send_msg(from, &GossipMsg::Cards { cards: chunk.to_vec() });
                 }
             }
             GossipMsg::Cards { cards } => {
@@ -1131,20 +1134,19 @@ mod tests {
             .iter()
             .any(|c| c.agent_id == "node-a"));
 
-        // Anti-entropy: B digests to A; A replies with what B lacks (node-b).
-        let digest = node_b.registry().digest(now_unix());
-        node_b
+        // Anti-entropy: A digests to B; B replies with what A lacks (node-b).
+        let digest = node_a.registry().digest(now_unix());
+        node_a
             .send_msg(
-                addr_a,
+                addr_b,
                 &GossipMsg::Digest {
-                    node: "node-b".into(),
+                    node: "node-a".into(),
                     entries: digest,
                 },
             )
             .unwrap();
+        assert!(node_b.recv_once(Duration::from_millis(500)).unwrap());
         assert!(node_a.recv_once(Duration::from_millis(500)).unwrap());
-        // A now knows about node-b via the Cards reply.
-        node_a.recv_once(Duration::from_millis(500)).unwrap();
         assert!(node_a
             .registry()
             .live(now_unix())
