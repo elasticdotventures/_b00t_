@@ -1,0 +1,44 @@
+# b00t Vendor Datum — Windows-MCP
+# 🤓 MCP server for Windows desktop control. Installed from PyPI, not a submodule.
+
+[b00t]
+name = "VENDOR-WINDOWS-MCP"
+type = "vendor"
+hint = "Windows-MCP — desktop control of a Windows host over MCP"
+
+[b00t.version]
+schema = 1
+content = "stable"
+
+[b00t.vendor]
+path = "vendor/windows-mcp"
+upstream = "https://github.com/CursorTouch/Windows-MCP"
+branch = "main"
+build_command = "just windows-mcp install"
+install_command = "just windows-mcp install"
+health_check = "just windows-mcp health"
+required_tools = ["just", "uv (Windows side)"]
+
+[b00t.maintenance]
+update_frequency = "monthly"
+review_required = true
+
+# ── Usage ───────────────────────────────────────────────────────────────────
+
+```
+just windows-mcp install    # pinned 0.9.1, Python 3.14, Windows host
+just windows-mcp health     # read-only: server and policy status
+just windows-mcp demo       # toast notification
+just windows-mcp register   # expose to Claude Code
+```
+
+## Sharp edges
+
+- Runs with the Windows user's full permissions; not a sandbox.
+- Needs an interactive Windows desktop: it cannot run inside WSL or usefully in a container.
+- Telemetry is on upstream; the launcher sets ANONYMIZED_TELEMETRY=false.
+- Keep stdin open until the reply arrives: closing early drops in-flight tool calls.
+- The version is pinned; its transitive Python dependencies are not locked.
+- WSL launchers must run `cmd.exe` with `</dev/null`, or it swallows the MCP messages on stdin.
+- The launcher uses the `strict` control policy: tools show a consent countdown, and an unanswered, untouched countdown grants control.
+- Take back control with Ctrl+Alt+Shift+Backspace. It does not stop a command already running.

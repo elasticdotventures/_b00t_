@@ -1,0 +1,15 @@
+[b00t]
+name = "test-dev"
+type = "role"
+hint = "Test/development node: build and exercise upcoming projects, including their Windows desktop behaviour."
+
+depends_on = ["git.cli", "just.cli", "bash.cli"]
+entangled_mcp = ["windows-mcp.mcp"]
+entangled_cli = ["just.cli"]
+keywords = ["role", "test", "development", "windows", "desktop", "lappyx86"]
+
+compliance = [
+    "Windows-MCP is unsandboxed: confirm before deleting files, editing the registry or stopping processes",
+    "Elevated commands go through `just win-admin` so they are prompted and logged",
+    "Never expose Windows-MCP on a network port without authentication and TLS",
+]
