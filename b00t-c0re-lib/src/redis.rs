@@ -30,8 +30,7 @@ pub struct RedisConfig {
 impl std::fmt::Debug for RedisConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RedisConfig")
-            .field("host", &self.host)
-            .field("port", &self.port)
+            .field("endpoint", &self.redacted_endpoint())
             .field("password", &self.password.as_ref().map(|_| "[redacted]"))
             .field("database", &self.database)
             .field("timeout_ms", &self.timeout_ms)
@@ -215,14 +214,15 @@ pub fn parse_redis_url(url: &str) -> Option<RedisConfig> {
         Some((creds, host_port)) => (Some(creds), host_port),
         None => (None, authority),
     };
-    let password = creds.map(|creds| {
+    // An empty password (`redis://@host`) means no AUTH.
+    let password = creds.and_then(|creds| {
         let password = match creds.split_once(':') {
             // user:password — take the password half.
             Some((_, password)) => password,
             // :password — empty user (the redis default), take the rest.
             None => creds,
         };
-        percent_decode(password)
+        Some(percent_decode(password)).filter(|p| !p.is_empty())
     });
     // host[:port] — IPv6 literals arrive as [::1]:6379.
     let (host, port) = if let Some(rest) = host_port.strip_prefix('[') {
