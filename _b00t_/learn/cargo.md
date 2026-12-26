@@ -9,3 +9,6 @@ sm3lly /c0de maintenance: target/debug is the hog (142G of 148G; cargo never GCs
 
 ---
 worktree-shared-target-dir: Point CARGO_TARGET_DIR (or [build] target-dir in .cargo/config.toml) at one location shared across every git worktree of the same repo. Dependency compilation is the expensive, reusable part (often several GB); without sharing, each throwaway worktree rebuilds it from scratch.
+
+---
+101 on a private git dep: cargo exits 101 on any build failure; an anonymous fetch of a private git dependency under GIT_TERMINAL_PROMPT=0 fails in ~2s with 101 and no visible error when output is redirected. Wire credentials for private deps (App token + insteadOf via GIT_CONFIG_GLOBAL + CARGO_NET_GIT_FETCH_WITH_CLI).

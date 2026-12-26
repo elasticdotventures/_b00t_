@@ -183,3 +183,6 @@ bug-for-bug-compat: For reimplementations of established tools, matching upstrea
 
 ---
 resolve-before-crossing: Resolve users/paths BEFORE crossing a chroot/sandbox trust boundary — once inside, every library call may execute attacker-controlled code. uutils `chroot --userspec` called `getpwnam()` (via glibc NSS) AFTER entering the chroot but before dropping root (CVE-2026-35368) — an attacker who could plant a file in NEWROOT got NSS to load a malicious shared library and ran code as uid 0 (local root / container escape). Resolve identity first, cross the boundary second, never the reverse.
+
+---
+Lease renewal tests: Divide the effective Duration after converting seconds to preserve subsecond intervals. Use recv_timeout so sender drop wakes a scoped renewer on early exit. Check persisted state before a second client can reap a dead holder and mask a missed release.

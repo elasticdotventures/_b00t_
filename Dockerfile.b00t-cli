@@ -84,7 +84,6 @@ COPY vendor/embed-anything-b00t/rust/ ./vendor/embed-anything-b00t/rust/
 COPY vendor/embed-anything-b00t/processors/ ./vendor/embed-anything-b00t/processors/
 COPY vendor/irontology-mcp/ ./vendor/irontology-mcp/
 COPY vendor/b00tyverse/ledgrrr/crates/b00t-reflect-types/ ./vendor/b00tyverse/ledgrrr/crates/b00t-reflect-types/
-COPY vendor/runpod-sdk/ ./vendor/runpod-sdk/
 COPY vendor/tomllm/ ./vendor/tomllm/
 
 RUN cargo chef prepare --recipe-path recipe.json
@@ -103,17 +102,18 @@ COPY --from=just-binary /usr/local/bin/just /usr/local/bin/just
 COPY --from=planner /build/recipe.json recipe.json
 
 # 🤓 cargo-chef's `cook` only reconstructs dummy sources for crates in
-# `[workspace] members`. vendor/embed-anything-b00t and vendor/runpod-sdk
-# are deliberately excluded from workspace membership (root Cargo.toml
-# `exclude`) yet are real path dependencies of workspace members
-# (b00t-embed, b00t-cli respectively) — chef silently drops them from the
-# reconstructed tree, so `cook` fails trying to read their Cargo.toml back
-# out. Copying their real source in before cook fixes this; it narrows the
-# dependency-cache benefit slightly for these two (rarely-changing) vendored
-# submodules, but every other workspace member still caches cleanly.
+# `[workspace] members`. vendor/embed-anything-b00t is deliberately excluded
+# from workspace membership (root Cargo.toml `exclude`) yet is a real path
+# dependency of a workspace member (b00t-embed) — chef silently drops it from
+# the reconstructed tree, so `cook` fails trying to read its Cargo.toml back
+# out. Copying its real source in before cook fixes this; it narrows the
+# dependency-cache benefit slightly for this rarely-changing vendored
+# submodule, but every other workspace member still caches cleanly.
+# 🤓 2026-12-23: vendor/runpod-sdk removed from this workaround — b00t-cli's
+# runpod-sdk dep moved to crates.io (feature-gated, sunset), so it is no
+# longer a path dep needing a real-source copy.
 COPY vendor/embed-anything-b00t/rust/ ./vendor/embed-anything-b00t/rust/
 COPY vendor/embed-anything-b00t/processors/ ./vendor/embed-anything-b00t/processors/
-COPY vendor/runpod-sdk/ ./vendor/runpod-sdk/
 
 RUN cargo chef cook --release --recipe-path recipe.json
 
@@ -161,7 +161,6 @@ COPY vendor/embed-anything-b00t/rust/ ./vendor/embed-anything-b00t/rust/
 COPY vendor/embed-anything-b00t/processors/ ./vendor/embed-anything-b00t/processors/
 COPY vendor/irontology-mcp/ ./vendor/irontology-mcp/
 COPY vendor/b00tyverse/ledgrrr/crates/b00t-reflect-types/ ./vendor/b00tyverse/ledgrrr/crates/b00t-reflect-types/
-COPY vendor/runpod-sdk/ ./vendor/runpod-sdk/
 COPY vendor/tomllm/ ./vendor/tomllm/
 
 # Build only the shipping binaries. `just install` is interactive, bumps versions,
