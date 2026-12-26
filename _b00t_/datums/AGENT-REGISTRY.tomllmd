@@ -1,7 +1,7 @@
 # b00t Agent Registry datum — canonical agent registry protocol
 # 🤓 .tomllmd format (NOT .tomllm — uses mdtable for column-stable serialization)
 # schema: 1 | bump ONLY on field definition changes, NOT on new registry entries
-# last_updated: 2026-05-08 | authoritative metadata via git notes
+# last_updated: 2026-12-23 | authoritative metadata via git notes
 #
 # Defines the agent registry protocol — search, enlist, train, status, dismiss.
 # The operator agent uses this protocol to manage the hive crew roster.
@@ -172,9 +172,131 @@ content = "stable"
 # → Returns: lifecycle=TRAIN, progress=0.5, readiness=0.3
 # ```
 
+## ── Live Discovery (expiring liveness, 2026-12-23) ─────────────────────────────
+
+# The hive is dynamic: presence is procedural and expiring, never a static file.
+# Static `_b00t_/*.agent.toml` files remain as DECLARATIONS only and are always
+# reported as `declared (not running)` / Offline by discovery.
+
+### Shared Valkey (b00t-c0re-lib redis config)
+
+# Connection comes from `RedisConfig::from_env_or_default()` — no hardcoded
+# localhost/no-password default when env says otherwise. Precedence:
+#
+# | Order | Source | Format |
+# |-------|--------|--------|
+# | 1 | `B00T_REDIS_URL` | `redis://[:password@]host:port[/db]` (also `rediss://`) |
+# | 2 | `REDIS_URL` | same format |
+# | 3 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | individual vars |
+# | 4 | env file: `$B00T_REDIS_ENV_FILE` or `~/.config/b00t/redis.env` | KEY=VALUE lines; group/world-readable files are REFUSED |
+# | 5 | fallback | localhost:6379, no password (dev default) |
+#
+# Secrets are redacted everywhere: Display/Debug/errors/logs show host:port only.
+
+### Live keys (TTL = liveness)
+
+# | Key | Shape | Notes |
+# |-----|-------|-------|
+# | `b00t:agents:live:<agent_id>` | JSON AgentCard, `SET ... EX <ttl>` | one key per agent; Redis expiry IS the liveness signal |
+# | `b00t:agents:registry` | legacy hash | back-compat only; entries older than 300s are ignored and lazily HDEL'd |
+#
+# | Env | Default | Meaning |
+# |-----|---------|---------|
+# | `B00T_AGENT_TTL_SECS` | 45 | card TTL written with SETEX |
+# | `B00T_AGENT_HEARTBEAT_SECS` | 15 | refresh cadence (clamped below TTL) |
+#
+# Discovery SCANs `b00t:agents:live:*` (never KEYS) and treats a card as live
+# only while `expires_at` is in the future.
+
+### announce (procedural liveness)
+
+# ```
+# b00t agent announce [--id <id>] [--role <role>] [--skills a,b,c] [--ttl N] [--once] [--gossip]
+# ```
+# The card is built at run time from live facts — hostname, pid, started_at,
+# capabilities actually installed for the role, loopback services seen in
+# /proc/net/tcp (mapped through ports/registry.tsv when present). Default id is
+# `<hostname>-<role>`. Cards carry `generated_at`, `expires_at`, and a
+# `generation` counter (later generation wins when merging sources). Without
+# `--once` it heartbeats until killed. Nothing is committed to git.
+#
+# Example systemd TEMPLATE (docs only — b00t does not install units):
+# ```ini
+# [Unit]
+# Description=b00t agent announce (worker)
+# After=network-online.target
+#
+# [Service]
+# ExecStart=/usr/local/bin/b00t agent announce --role worker
+# Restart=always
+# RestartSec=5
+# Environment=B00T_AGENT_TTL_SECS=45
+#
+# [Install]
+# WantedBy=multi-user.target
+# ```
+
+### Honest fallback & delegate diagnostics
+
+# * `b00t agent discover` lists live agents and, only when no live source has
+#   anything, declared files labelled `declared (not running)` / Offline.
+#   `--live` suppresses the fallback entirely.
+# * Declared-only agents are NEVER marked live and never count as available.
+# * `delegate` failure says which case it is: (a) shared registry unreachable
+#   (host:port, creds redacted), (b) agent declared but not announcing, or
+#   (c) unknown id.
+
+### LAN gossip (b00t-a2a, Redis/NATS-free discovery)
+
+# | Setting | Default | Env |
+# |---------|---------|-----|
+# | multicast group | 239.255.42.99 | `B00T_GOSSIP_GROUP` |
+# | UDP port | 42999 | `B00T_GOSSIP_PORT` |
+# | bind override | routing-probe interface (logged) | `B00T_GOSSIP_BIND` |
+# | card cache dir | `~/.config/b00t/gossip-cards` | `B00T_GOSSIP_CACHE` |
+# | allowlisted card_url hosts | none | `B00T_GOSSIP_ALLOW_HOSTS` |
+#
+# Anti-entropy: every ~10s each node sends a digest (agent_id → generation,
+# expires_at) to 2 random peers; peers reply with missing/older cards
+# (SWIM-style push-pull). Cards are dropped when expired; later `generation`
+# wins. Plain UDP via std — no extra deps.
+
+### Gossip authentication (mandatory)
+
+# Every card carries `sig` = HMAC-SHA256 over the canonical string
+# `b00t-lan-card-v1\n<agent_id>\n<role>\n<sorted skills>\n<card_url>\n<generated_at>\n<expires_at>\n<generation>`
+# keyed by a shared hive key:
+#
+# ```
+# openssl rand -hex 32 > ~/.config/b00t/hive.key && chmod 600 ~/.config/b00t/hive.key
+# ```
+#
+# | Env | Meaning |
+# |-----|---------|
+# | `B00T_HIVE_KEY_FILE` | key path (default `~/.config/b00t/hive.key`) |
+#
+# * Gossip refuses to start without a loadable key (missing, group/world-
+#   readable, or malformed → error). Unverified cards are dropped and counted.
+# * `card_url` is SSRF-guarded: scheme http/https only; host must be a private-
+#   LAN/tailnet literal (RFC1918, 100.64.0.0/10, loopback, IPv6 ULA/link-local)
+#   or an explicit `B00T_GOSSIP_ALLOW_HOSTS` entry. Bare hostnames are never
+#   resolved.
+# * Caps: 8 KiB per packet, 20 packets/s per peer.
+# * The key is NEVER logged, printed, or committed.
+#
+# Security model: the group/port is a LAN trust boundary. Multicast does not
+# traverse NATs/tailnets by default; nodes only see peers reachable on the
+# same L2/LAN. Do not extend reach without extending the signing model.
+#
+# Discovery merge (`b00t agent discover`): sources are [redis-ttl, lan-gossip,
+# declared-files(never live)], deduped by agent_id with source labels. Gossip
+# works with Redis and NATS down. `--gossip-listen-secs N` passively listens
+# for N seconds; `b00t-a2a gossip` runs a full node (see
+# `b00t a2a gossip --help`).
+
 # b00t:map v1
 # summary: Agent registry protocol — search (capability scoring), enlist (contract binding), train (grok learn plans), status (progress tracking), dismiss (archive + performance) for hive crew management by operator agent
-# tags: registry, agent, protocol, operator, search, enlist, train, status, dismiss, crew, hive
+# tags: registry, agent, protocol, operator, search, enlist, train, status, dismiss, crew, hive, discovery, gossip, ttl, liveness
 # tier: frontier
-# cmds: b00t agent discover, b00t agent enlist, b00t agent status, b00t agent dismiss, b00t ontology query
+# cmds: b00t agent discover, b00t agent enlist, b00t agent status, b00t agent dismiss, b00t agent announce, b00t a2a gossip, b00t ontology query
 # complexity: 5

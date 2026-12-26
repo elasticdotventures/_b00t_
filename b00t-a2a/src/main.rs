@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 
-use b00t_a2a::{card, dedup::ClaimGate, discover, executor::HiveExecutor, server};
+use b00t_a2a::{card, dedup::ClaimGate, discover, executor::HiveExecutor, lan_gossip, server};
 
 #[derive(Parser)]
 #[command(name = "b00t-a2a", about = "A2A-compliant hive agent (standard wire + b00t extensions)")]
@@ -61,6 +61,33 @@ enum Cmd {
         /// Hop budget for the salvaged gossip-table fold.
         #[arg(long, default_value = "3")]
         max_hops: u8,
+    },
+    /// LAN gossip discovery: announce + listen over UDP with HMAC-signed,
+    /// expiring cards — works with NO Redis and NO NATS. Cards are cached
+    /// to the gossip cache dir, which `b00t agent discover` merges.
+    Gossip {
+        /// Agent id (defaults to the node name).
+        #[arg(long, default_value = "b00t-gossip")]
+        id: String,
+        /// Role advertised on the LAN.
+        #[arg(long, default_value = "specialist")]
+        role: String,
+        /// Skills to advertise, comma-separated.
+        #[arg(long, default_value = "")]
+        skills: String,
+        /// A2A base URL clients will use (must be private-LAN/tailnet).
+        #[arg(long, default_value = "http://127.0.0.1:7878/")]
+        card_url: String,
+        /// Card TTL in seconds (heartbeats at ttl/3).
+        #[arg(long, default_value = "45")]
+        ttl: u64,
+        /// Run for N seconds then exit (0 = until killed).
+        #[arg(long, default_value = "0")]
+        listen_secs: u64,
+        /// Path to the shared hive key (default $B00T_HIVE_KEY_FILE or
+        /// ~/.config/b00t/hive.key; mode 0600 required).
+        #[arg(long)]
+        hive_key: Option<String>,
     },
     /// Ask a served agent: resolve its card, send one message, print the task.
     Ask {
@@ -200,7 +227,61 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Ask { url, message } => ask(&url, &message).await,
+        Cmd::Gossip {
+            id,
+            role,
+            skills,
+            card_url,
+            ttl,
+            listen_secs,
+            hive_key,
+        } => gossip_cmd(&id, &role, &skills, &card_url, ttl, listen_secs, hive_key),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gossip_cmd(
+    id: &str,
+    role: &str,
+    skills: &str,
+    card_url: &str,
+    ttl: u64,
+    listen_secs: u64,
+    hive_key: Option<String>,
+) -> anyhow::Result<()> {
+    let key_path = lan_gossip::hive_key_path(hive_key.as_deref());
+    let key = lan_gossip::load_hive_key(&key_path)
+        .context("load hive key (gossip refuses to run unauthenticated)")?;
+    let skill_ids: Vec<String> = skills
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let card = lan_gossip::LanCard::new(id, role, &skill_ids, card_url, ttl, &key);
+    let mut cfg = lan_gossip::GossipConfig::default();
+    cfg.ttl_secs = ttl;
+    cfg.node_name = id.to_string();
+    let mut node = lan_gossip::LanGossipNode::new(card, key, cfg)
+        .context("start LAN gossip node")?;
+    if listen_secs == 0 {
+        // Until killed: announce now, then loop the same cadence forever.
+        node.announce()?;
+        loop {
+            let _ = node.recv_once(std::time::Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(ttl.saturating_mul(1000) / 3));
+            let _ = node.announce();
+            let _ = node.anti_entropy_round();
+        }
+    } else {
+        node.run_for(std::time::Duration::from_secs(listen_secs))?;
+        println!(
+            "gossip: listened {}s, {} peer(s), {} invalid drop(s)",
+            listen_secs,
+            node.peers().len(),
+            node.dropped_invalid()
+        );
+    }
+    Ok(())
 }
 
 fn parse_skills(spec: &str) -> anyhow::Result<Vec<card::HiveSkill>> {
