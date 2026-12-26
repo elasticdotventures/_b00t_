@@ -1733,7 +1733,7 @@ mod tests {
     #[test]
     fn test_agent_card_expiry_with_injected_now() {
         // Injected `now` — expiry math must not depend on wall clock.
-        let card = AgentCard::new("ttl-test-agent", "worker", 30);
+        let mut card = AgentCard::new("ttl-test-agent", "worker", 30);
         let gen_at = card.generated_at;
         assert_eq!(card.expires_at, gen_at + 30);
         assert!(!card.is_expired(gen_at), "fresh card must be live");
