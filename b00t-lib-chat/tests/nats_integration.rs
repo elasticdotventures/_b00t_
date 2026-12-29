@@ -23,6 +23,39 @@ mod nats_integration {
         println!("Chat message sent via NATS");
     }
 
+    /// A plain chat message must reach someone who joined the channel on the hive mesh.
+    #[tokio::test]
+    #[ignore] // requires running NATS server
+    async fn test_nats_chat_reaches_mesh_channel() {
+        use b00t_chat::mesh::{MeshFrame, MeshNodeConfig, NatsMeshNode};
+        let url = std::env::var("NATS_URL").unwrap_or_else(|_| "nats://localhost:4222".into());
+        let listener = NatsMeshNode::new(MeshNodeConfig::new("chat-mesh-listener", &url));
+        listener.connect().await.expect("connect listener");
+        listener.join("chat-mesh-test").await.expect("join channel");
+
+        let client = ChatClient::nats(
+            Some(url),
+            std::env::var("B00T_HIVE_NATS_USER").ok(),
+            std::env::var("B00T_HIVE_NATS_PASSWORD").ok(),
+        )
+        .expect("create NATS client");
+        let msg = ChatMessage::new("chat-mesh-test", "sender", "hello mesh");
+        client.send(&msg).await.expect("send should succeed");
+
+        let body = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if let Some(MeshFrame::Broadcast { message, .. }) =
+                    listener.recv().await.expect("recv")
+                {
+                    return message.body;
+                }
+            }
+        })
+        .await
+        .expect("the mesh listener should receive the chat message");
+        assert_eq!(body, "hello mesh");
+    }
+
     #[tokio::test]
     #[ignore] // requires running NATS server
     async fn test_nats_task_dispatch() {

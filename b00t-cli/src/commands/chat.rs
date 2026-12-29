@@ -22,7 +22,7 @@ impl From<TransportArg> for ChatTransportKind {
 /// Chat-centric commands for coordinating with other agents.
 #[derive(Subcommand, Debug)]
 pub enum ChatCommands {
-    /// Send a chat message to the coordination socket or NATS stub.
+    /// Send a chat message to the coordination socket or NATS.
     Send {
         /// Target chat channel (defaults to user's namespace).
         #[arg(short, long)]
@@ -127,7 +127,8 @@ impl ChatCommands {
     async fn show_info(&self) -> Result<()> {
         let socket = b00t_chat::default_socket_path()?;
         println!("🥾 Local chat socket: {}", socket.display());
-        println!("📡 Available transports: local, nats (stub)");
+        // Was "nats (stub)": the NATS transport has been real since #648.
+        println!("📡 Available transports: local, nats (also reaches `b00t-comms join <channel>`)");
         // Check if socket exists and whether a listener is active
         if socket.exists() {
             // 🤓 `tokio::net::UnixStream` is #[cfg(unix)]-gated upstream — this

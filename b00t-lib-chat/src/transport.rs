@@ -21,6 +21,7 @@ use tokio::{fs, io::AsyncWriteExt, net::UnixStream, time::timeout};
 
 use crate::{
     error::{ChatError, ChatResult},
+    mesh::{MeshFrame, channel_subject},
     message::{ChatMessage, NotificationMessage, TaskMessage},
 };
 
@@ -370,6 +371,17 @@ impl RealNatsTransport {
             .publish(subject.clone(), payload.into())
             .await
             .map_err(|e| ChatError::Other(format!("NATS publish failed: {}", e)))?;
+        // Also post it on the hive mesh channel of the same name. Mesh listeners (`b00t-comms join`, the
+        // Claude Code channel, the Hermes relay) read only `b00t.hive.mesh.*`, and nothing in this repo
+        // subscribes to `b00t.chat.*`, so before this `chat send --transport nats` reached nobody.
+        let frame = serde_json::to_vec(&MeshFrame::Broadcast {
+            channel: message.channel.clone(),
+            message: message.clone(),
+        })?;
+        client
+            .publish(channel_subject(&message.channel), frame.into())
+            .await
+            .map_err(|e| ChatError::Other(format!("NATS mesh publish failed: {}", e)))?;
         // publish() only enqueues the frame on the client's internal write
         // buffer; a short-lived CLI process can exit (dropping the runtime)
         // before that buffer is ever flushed to the socket, so the message
