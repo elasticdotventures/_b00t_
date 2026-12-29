@@ -2165,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "b00t-reflect-types"
-version = "0.10.6"
+version = "0.11.0"
 
 [[package]]
 name = "b00t-stt-serve"
