@@ -1,5 +1,11 @@
 name: l3dg3rr Utility Docs
 
+# NOTE: the Pages deploy steps (push->main only) require the repo's GitHub
+# Pages to be enabled with source = GitHub Actions (build_type=workflow).
+# WHY: enabled 2026-12-30 — this workflow had been failing on every main run
+# since 2026-10-02 with a Pages-API 404 ("Get Pages site failed") because the
+# site did not exist. PR runs skip the deploy steps and stay green either way.
+
 on:
   pull_request:
     paths:
