@@ -72,6 +72,24 @@ jobs:
             exit 1
           fi
 
+      # WHY: the gate's --exclude set changes cargo feature unification, and
+      # rustls then has neither 'ring' nor 'aws-lc-rs' enabled; cadrum 0.8.20's
+      # build script (minreq TLS) panics with "Could not automatically determine
+      # the process-level CryptoProvider" when it downloads the prebuilt OCCT
+      # tarball. Fetch the tarball here with curl (system TLS) and hand the
+      # build script a file:// URL — cadrum's fetch() reads file:// URLs from
+      # disk without touching rustls. Gate-only: the step is skipped when
+      # run_tests=false, and a restored target/ cache makes it a no-op anyway.
+      - name: Pre-fetch cadrum OCCT prebuilt (bypass rustls in build script)
+        if: inputs.run_tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAR=occt-8_0_1_rev2-x86_64_unknown_linux_gnu.tar.gz
+          URL="https://github.com/lzpel/cadrum/releases/download/occt-8_0_1_rev2/${TAR}"
+          curl -fsSL "$URL" -o "${RUNNER_TEMP}/${TAR}"
+          echo "CADRUM_PREBUILT_URL=file://${RUNNER_TEMP}/${TAR}" >> "$GITHUB_ENV"
+
       - name: Run workspace tests
         if: inputs.run_tests
         shell: bash
