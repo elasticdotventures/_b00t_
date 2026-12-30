@@ -90,6 +90,21 @@ jobs:
           curl -fsSL "$URL" -o "${RUNNER_TEMP}/${TAR}"
           echo "CADRUM_PREBUILT_URL=file://${RUNNER_TEMP}/${TAR}" >> "$GITHUB_ENV"
 
+      # WHY: capability-forge/tests/e2e_local_nats.rs spawns a real nats-server
+      # subprocess (not present on a bare runner), so its 3 tests fail with
+      # "No such file or directory" without it. Mirrors ci.yml's step: pinned
+      # tarball, auditable, no dependency on binaries.nats.dev's uptime.
+      - name: Install nats-server (required by capability-forge::e2e_local_nats tests)
+        if: inputs.run_tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSLo /tmp/nats-server.tar.gz \
+            https://github.com/nats-io/nats-server/releases/download/v2.14.5/nats-server-v2.14.5-linux-amd64.tar.gz
+          tar -xzf /tmp/nats-server.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/nats-server-v2.14.5-linux-amd64/nats-server /usr/local/bin/nats-server
+          nats-server --version
+
       - name: Run workspace tests
         if: inputs.run_tests
         shell: bash
