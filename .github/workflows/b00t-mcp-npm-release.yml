@@ -108,7 +108,13 @@ jobs:
           printf 'deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports %s main universe restricted multiverse\ndeb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports %s-updates main universe restricted multiverse\ndeb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports %s-security main universe restricted multiverse\n' \
             "$CODENAME" "$CODENAME" "$CODENAME" | sudo tee /etc/apt/sources.list.d/arm64-ports.list
           sudo apt-get update
-          sudo apt-get install -y \
+          # WHY --allow-downgrades: Debian multi-arch policy requires the
+          # same version of a source package across architectures, so
+          # installing libssl-dev:arm64 from ports.ubuntu.com forces the
+          # runner's newer amd64 libssl stack down to match (26 downgrades).
+          # The downgrades are intentional and harmless on a throwaway
+          # runner; without the flag apt exits 100.
+          sudo apt-get install -y --allow-downgrades \
             gcc-aarch64-linux-gnu \
             pkg-config \
             libssl-dev \
