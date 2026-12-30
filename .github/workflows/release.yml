@@ -164,3 +164,25 @@ jobs:
           gh release upload "${{ steps.version.outputs.tag }}" \
             "${{ steps.marketplace-artifact.outputs.artifact }}" \
             --clobber
+
+      # WHY: GitHub suppresses push/release events fired with GITHUB_TOKEN
+      # (anti-recursion), so the tag + release above never auto-trigger the
+      # publishing workflows — verified on v0.11.0: no cascading runs fired.
+      # workflow_dispatch is the documented exception ("workflow_dispatch and
+      # repository_dispatch events always create workflow runs"), so dispatch
+      # the publishing chain here; this dispatch stays the single owner action
+      # that triggers publishing. b00t/b00t-c0re npm (b00t-npm-release.yml) is
+      # intentionally NOT dispatched: those packages version independently of
+      # the workspace version, so the mapping is the owner's call.
+      - name: Dispatch downstream publishing workflows
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.tag }}"
+          VERSION="${{ steps.version.outputs.version }}"
+          gh workflow run build-release.yml --ref main -f tag="$TAG"
+          gh workflow run publish-crates.yml --ref main -f tag="$TAG"
+          gh workflow run b00t-mcp-npm-release.yml --ref main -f version="$VERSION" -f publish=true
+          echo "Dispatched build-release, publish-crates, and b00t-mcp-npm for $TAG (version $VERSION)"
