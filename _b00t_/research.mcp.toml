@@ -5,8 +5,13 @@ type = "mcp"
 hint = "Research retrieval MCP at /research/mcp: tavilyd (self-hosted Tavily-compatible search/extract/crawl via SearXNG + Chromium, MCP -http mode, built-in injection scanning). The researcher's gateway-fronted retrieval path."
 
 # tavilyd cmd/mcp speaks MCP over HTTP (-http :8090); the gateway endpoint fronts it on
-# a dedicated path so only real research use wakes it. Host pending: shinydgx (tailnet)
-# or rocky (production, owner approval).
+# a dedicated path so only real research use wakes it.
+# Endpoint plan (owner, 2027-01-01): host = rocky (production, c0re node) — decided.
+# The tailnet URL below is canonical + cert-valid TODAY (option B). Planned successor:
+# a stable mesh name — infra#568 DNS record (terraform/b00t) + #567 terminator serving
+# the LE *.b00t wildcard cert (root module → GCP Secret Manager). Flip `url` ONLY
+# after TLS-valid end-to-end. The agentgateway.lan alias is TCP-convenience only
+# (no public cert) until the terminator lands.
 [b00t.mcp.httpstream]
 url = "https://homeassistant.tail66c8ec.ts.net:5172/research/mcp"
 transport = "httpstream"
