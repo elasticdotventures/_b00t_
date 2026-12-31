@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use b00t_datum_core::{TomllmDoc, TomllmdExt};
 
 /// Valid `type` tokens for the `[b00t]` / `[b00t.schema]` stanza.
-/// 🤓 mirrors datum_type_table! in b00t-cli/src/lib.rs (~line 1497) plus the
-///    "model" alias handled in deserialize_datum_type — keep in sync manually;
+/// 🤓 mirrors datum_type_table! in b00t-cli/src/datum_types.rs
+///    plus the "model" alias handled in deserialize_datum_type — keep in sync manually;
 ///    b00t-lsp MUST NOT depend on b00t-cli (dependency inversion: cli is an app).
 pub const VALID_TYPE_TOKENS: &[&str] = &[
     "database",
@@ -28,6 +28,9 @@ pub const VALID_TYPE_TOKENS: &[&str] = &[
     "bash",
     "vscode",
     "k8s",
+    "oci",
+    "container",
+    "podman",
     "apt",
     "nix",
     "mcp",
@@ -59,7 +62,7 @@ pub const VALID_TYPE_TOKENS: &[&str] = &[
 ];
 
 /// Content tags accepted as `type` values without warning.
-/// 🤓 mirrors is_known_content_tag in b00t-cli/src/lib.rs:33.
+/// 🤓 mirrors is_known_content_tag in b00t-cli/src/boot_datum.rs (~line 17).
 pub const KNOWN_CONTENT_TAGS: &[&str] = &[
     "okr",
     "prd",

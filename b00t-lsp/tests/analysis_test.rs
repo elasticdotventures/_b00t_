@@ -135,6 +135,24 @@ fn unknown_type_warning_points_at_value() {
     assert!(diag.col_end > diag.col_start);
 }
 
+#[test]
+fn oci_container_podman_tokens_produce_no_unknown_type_warning() {
+    // `oci`/`container` resolve to DatumType::Oci (`container` is an alias
+    // token in datum_type_table!); `podman` was missing from
+    // VALID_TYPE_TOKENS (known sync bug). All three must now be silent.
+    for token in ["oci", "container", "podman"] {
+        let path = PathBuf::from(format!("probe.{token}.toml"));
+        let content = format!(
+            "[b00t]\nname = \"probe\"\ntype = \"{token}\"\nhint = \"inline fixture\"\n"
+        );
+        let diags = diagnostics(&path, &content, None);
+        assert!(
+            !diags.iter().any(|d| d.message.contains("unknown datum type")),
+            "token '{token}' should be a known type token: {diags:?}"
+        );
+    }
+}
+
 // ── dep refs: extraction, goto, references ─────────────────────────────────
 
 #[test]
