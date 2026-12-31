@@ -31,6 +31,13 @@ pub enum DatumType {
     /// Raw Kubernetes Pod manifest deployed via `podman kube play` — no Helm,
     /// no docker-compose, no cluster. See datum_podman.rs.
     Podman,
+    /// OCI image reference / containerized-service datum — the image is
+    /// digest-pinned and deployed via podman (`kube play` or `run`). Distinct
+    /// from Docker (compose) and K8s (Helm/kubectl). 🤓 `container` is an
+    /// alias token for `oci`: both resolve to this variant (the datum_type
+    /// table below allows multiple tokens per variant); the filename suffix
+    /// is `.oci`.
+    Oci,
     Apt,
     Nix,
     Mcp,
@@ -212,6 +219,7 @@ impl DatumType {
             Self::K8s
             | Self::Docker
             | Self::Podman
+            | Self::Oci
             | Self::Hardware
             | Self::Overlay
             | Self::Runtime
@@ -288,6 +296,10 @@ impl Stereotyped for DatumType {
             },
             Self::K8s => UfoStereotype::SubKind {
                 name: stringify!(K8s).into(),
+                parent: "ContainerRuntime".into(),
+            },
+            Self::Oci => UfoStereotype::SubKind {
+                name: stringify!(Oci).into(),
                 parent: "ContainerRuntime".into(),
             },
 
@@ -411,6 +423,7 @@ impl DatumType {
         Vscode      => ["vscode"]                    => ".vscode",
         K8s         => ["k8s"]                       => ".k8s",
         Podman      => ["podman", "podman_kube", "kube"] => ".podman",
+        Oci         => ["oci", "container"]               => ".oci",
         Apt         => ["apt"]                       => ".apt",
         Nix         => ["nix"]                       => ".nix",
         Mcp         => ["mcp"]                       => ".mcp",
@@ -533,7 +546,7 @@ mod ufo_stereotype_tests {
 
     #[test]
     fn container_orchestration_cluster_shares_parent() {
-        for v in [DatumType::Docker, DatumType::Podman, DatumType::K8s] {
+        for v in [DatumType::Docker, DatumType::Podman, DatumType::K8s, DatumType::Oci] {
             match v.ufo_stereotype() {
                 UfoStereotype::SubKind { parent, .. } => assert_eq!(parent, "ContainerRuntime"),
                 other => panic!("expected SubKind for {v:?}, got {other:?}"),
@@ -583,6 +596,19 @@ mod ufo_stereotype_tests {
         assert_eq!(DatumType::AgentProfile.base_suffix(), ".agentprofile");
         assert_eq!(DatumType::AgentProfile.extension(), ".agentprofile.toml");
         assert!(DatumType::all_variants().contains(&DatumType::AgentProfile));
+    }
+
+    #[test]
+    fn oci_variant_wired() {
+        // Both tokens resolve to the single Oci variant (`container` is an alias).
+        assert_eq!(DatumType::from_type_token("oci"), Some(DatumType::Oci));
+        assert_eq!(DatumType::from_type_token("container"), Some(DatumType::Oci));
+        assert_eq!(DatumType::Oci.semantic_class(), SemanticClass::Infra);
+        assert_eq!(DatumType::Oci.base_suffix(), ".oci");
+        assert_eq!(DatumType::Oci.extension(), ".oci.toml");
+        assert_eq!(DatumType::from_filename("vikunja.oci.toml"), DatumType::Oci);
+        assert_eq!(DatumType::from_filename("vikunja.oci"), DatumType::Oci);
+        assert!(DatumType::all_variants().contains(&DatumType::Oci));
     }
 
     #[test]
