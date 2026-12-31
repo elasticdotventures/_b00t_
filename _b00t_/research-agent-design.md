@@ -99,13 +99,20 @@ distilled summary + citations ──► back through the broker ──► windyu
    Planka weakened (SSO → paid since 2.2.0, source-available, no export); Focalboard/Kanboard/
    WeKan out as prototype bases; Plane is the closest Jira-surface claim ("strong API")
    pending an API-depth pass (named gap G1 in the artifact).
-7. Next mission (owner-queued): **kagent** — evaluate kagent-dev/kagent (solo.io-backed
-   agent platform) as a fit for b00t: adopt vs skip vs fork into the b00tyverse, plus
-   (owner lens, 2026-12-31): *how would kagent, properly integrated, benefit the windyux
-   ↔ ticketing integration effort*. Owner routing: ask **via windyux** — its surface is
-   not deployed yet (feasibility: windyux `docs/rocky-stage1-feasibility.md`). Until then the
-   question is held as a **sanitized** research request: mission prompts to b00t carry
-   shape only, never promptexecution configuration values (owner constraint).
+7. ✅ **Second research mission — DONE (2026-12-31): kagent fit.** Ran sanitized (shape
+   only, zero config values — owner constraint) through the researcher path: 4 searches +
+   1 extract. Output: `_b00t_/research-kagent-fit.md`. Headline: kagent = CNCF Sandbox,
+   Apache-2.0, **Kubernetes-only** agent platform (AgentTemplate/Harness/Agent CRDs +
+   Agent Substrate gVisor runtime) whose zero-trust model (actor identity, credential
+   injection — "the agent never sees the secret", default-deny egress, HITL suspend/resume)
+   maps 1:1 onto the role-scoping requirement; agentgateway is named in kagent's own stack
+   as the actor's gateway. Verdict: **fork = no** (alpha-churning CNCF upstream
+   co-maintained with Google); **adopt-as-runtime = blocked** on the absent k8s substrate;
+   **middle path**: borrow the zero-trust vocabulary into the ledgrrr-scoping design, keep
+   agentgateway as the enforcement point, revisit if a cluster ever exists. Routing note:
+   owner wanted this asked *via windyux* — not deployed yet (feasibility: windyux
+   `docs/rocky-stage1-feasibility.md`); stage-1 deployment scoped as the follow-up project
+   (owner: "both").
 
 ## Named gaps (deferred, not forgotten)
 
@@ -143,3 +150,14 @@ distilled summary + citations ──► back through the broker ──► windyu
 - **Windyux broker**: windyux calling ledgrrr for everything instead of direct calls today.
 - **Storage of distilled findings**: design notes only for now; a memory/registry write is a later
   consumer's job, not MVP.
+- **Datum endpoint abstraction (owner direction, 2026-12-31)**: datums should reference a
+  well-known logical name, not a concrete internal URL — target shape: SOUL (configuration
+  database) project-specific lookup, loaded on demand, plus a well-known DNS alias resolved
+  by the service mesh control plane. Status: DNS alias `agentgateway.lan` live (owner maps
+  it to the node's tailnet address); the datum still carries the concrete URL until an
+  alias is TLS-valid end-to-end — Tailscale serve's cert covers the tailnet FQDN only, and
+  a `.lan` name cannot get a public ACME cert; a stable name needs either a domain-owned
+  name (ACME DNS-01) or an internal CA. Until then: leave it.
+- **Ops 2026-12-31**: `tavilyd.service` found stopped externally (19:09 AEDT, `dead` not
+  `failed` → `Restart=on-failure` did not fire); restarted (same deployed artifact), the
+  kagent mission reran clean. Investigate what stops it if it recurs.
