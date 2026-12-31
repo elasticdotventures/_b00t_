@@ -332,6 +332,15 @@ struct MailboxCheckResponse {
     pending: usize,
 }
 
+/// Set on every message a historian republishes from a mailbox. A historian also receives what it (or
+/// another historian on a linked server) republishes, and without this mark it buffered that copy again and
+/// sent it again at the recipient's next heartbeat, forever.
+const MAILBOX_REDELIVERY_HEADER: &str = "B00t-Mailbox-Redelivery";
+
+fn is_mailbox_redelivery(headers: Option<&async_nats::HeaderMap>) -> bool {
+    headers.is_some_and(|h| h.get(MAILBOX_REDELIVERY_HEADER).is_some())
+}
+
 /// One buffered mailbox entry ready to redeliver to its recipient — the
 /// original sender, plus the exact original wire bytes (UTF-8 lossy
 /// decoded, same convention `LogRecord::payload` uses) so a flush
@@ -885,9 +894,16 @@ async fn flush_mailbox_and_publish(client: &async_nats::Client, agent_id: &str) 
         return;
     }
     let subject = node_subject(agent_id);
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert(MAILBOX_REDELIVERY_HEADER, "1");
     for entry in entries {
+        // Was publish(): the header is what stops this copy from being buffered again.
         match client
-            .publish(subject.clone(), entry.payload.clone().into_bytes().into())
+            .publish_with_headers(
+                subject.clone(),
+                headers.clone(),
+                entry.payload.clone().into_bytes().into(),
+            )
             .await
         {
             Ok(()) => eprintln!(
@@ -1122,6 +1138,7 @@ async fn run(args: &Args, log_dir: &Path) -> Result<()> {
             }
             maybe_msg = mesh_sub.next() => {
                 let Some(msg) = maybe_msg else { continue; };
+                if is_mailbox_redelivery(msg.headers.as_ref()) { continue; }
                 let subject = msg.subject.to_string();
                 let raw_payload = String::from_utf8_lossy(&msg.payload).into_owned();
                 match serde_json::from_slice::<MeshFrame>(&msg.payload) {
@@ -1241,6 +1258,16 @@ fn replay(args: &Args, log_dir: &Path, month: Option<String>, tail: Option<usize
 #[cfg(test)]
 mod mailbox_tests {
     use super::*;
+
+    #[test]
+    fn only_a_historians_own_republished_mail_is_a_redelivery() {
+        assert!(!is_mailbox_redelivery(None));
+        let mut headers = async_nats::HeaderMap::new();
+        headers.insert("Other", "1");
+        assert!(!is_mailbox_redelivery(Some(&headers)));
+        headers.insert(MAILBOX_REDELIVERY_HEADER, "1");
+        assert!(is_mailbox_redelivery(Some(&headers)));
+    }
 
     fn sample_row_fields(
         recipient: &str,
