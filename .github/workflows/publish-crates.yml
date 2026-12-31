@@ -91,6 +91,12 @@ jobs:
           sudo install -m 0755 /tmp/nats-server-v2.14.5-linux-amd64/nats-server /usr/local/bin/nats-server
           nats-server --version
 
+      # WHY: b00t-cli's datum_justfile module shells out to `just --dump
+      # --dump-format json`; its 3 lib tests panic without the binary on
+      # PATH. release.yml installs it for the same tests — mirror that.
+      - name: Install just (required by b00t-cli datum_justfile tests)
+        uses: extractions/setup-just@v2
+
       # WHY: `--all-features` enables macOS-only features (notify's
       # macos_fsevent -> core-foundation -> objc2) which compile_error! on
       # Linux by design, so the gate could never pass on ubuntu runners.
