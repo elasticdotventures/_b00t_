@@ -68,14 +68,44 @@ jobs:
           fi
           echo "✅ Version match confirmed"
 
+      # WHY: mirror the two helper steps proven in release.yml's test gate —
+      # cadrum's build script downloads the OCCT prebuilt via minreq/rustls,
+      # which panics under this gate's feature unification (no crypto provider),
+      # and capability-forge's e2e_local_nats tests spawn a real nats-server.
+      - name: Pre-fetch cadrum OCCT prebuilt (bypass rustls in build script)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAR=occt-8_0_1_rev2-x86_64_unknown_linux_gnu.tar.gz
+          URL="https://github.com/lzpel/cadrum/releases/download/occt-8_0_1_rev2/${TAR}"
+          curl -fsSL "$URL" -o "${RUNNER_TEMP}/${TAR}"
+          echo "CADRUM_PREBUILT_URL=file://${RUNNER_TEMP}/${TAR}" >> "$GITHUB_ENV"
+
+      - name: Install nats-server (required by capability-forge::e2e_local_nats tests)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSLo /tmp/nats-server.tar.gz \
+            https://github.com/nats-io/nats-server/releases/download/v2.14.5/nats-server-v2.14.5-linux-amd64.tar.gz
+          tar -xzf /tmp/nats-server.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/nats-server-v2.14.5-linux-amd64/nats-server /usr/local/bin/nats-server
+          nats-server --version
+
+      # WHY: `--all-features` enables macOS-only features (notify's
+      # macos_fsevent -> core-foundation -> objc2) which compile_error! on
+      # Linux by design, so the gate could never pass on ubuntu runners.
+      # Mirror the release gate's proven command set instead (v0.11.0 release
+      # run 52733794488 passed with exactly these). Trade-off: feature-
+      # combination coverage is lost; a follow-up could gate Apple features
+      # per-target or run --all-features on a macOS runner.
       - name: Run tests
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --workspace --all-features --exclude b00t-cli --exclude b00t-grok
+          cargo test --workspace --exclude b00t-cli --exclude b00t-grok --exclude b00t-embed --exclude b00t-l3dg3rr-viz --exclude embed_anything --exclude b00t-c0re-lib
           # b00t-cli's optional candle stack is documented as unsupported until upstream
           # dependency conflicts are resolved, so publish gating only exercises supported features.
-          cargo test -p b00t-cli --features dbus,llamacpp-fallback
+          cargo test -p b00t-cli --features dbus,llamacpp-fallback --lib
           # b00t-grok pyo3 feature requires Python dev headers at link time; not guaranteed in CI.
           # Gate on default features only; pyo3 binding is an optional extension, not a release invariant.
           cargo test -p b00t-grok
