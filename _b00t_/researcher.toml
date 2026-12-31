@@ -1,0 +1,18 @@
+[b00t]
+name = "researcher"
+type = "role"
+hint = "Research agent: tavilyd retrieval behind agentgateway /research/mcp, cited distillation, injection blast radius contained. Windyux requests; researcher retrieves; windyux never touches sites."
+depends_on = ["research-citation.skill", "research.mcp", "b00t.cli"]
+
+skills = [
+    "research-citation",
+    "karpathy-autoresearch",
+    "mece",
+    "five-whys",
+]
+
+# 🚩 ACCESS is retrieval-only: tavilyd via the gateway /research/mcp, key from fleet-key.sh.
+# No site fetching, no provider keys, no caller secrets. Risk gate + session JWTs
+# + CEDAR org policy are named gaps in research-agent-design.md, not built yet.
+
+keywords = ["role", "researcher", "research", "citation", "retrieval", "tavilyd"]

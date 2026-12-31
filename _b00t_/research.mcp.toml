@@ -1,0 +1,23 @@
+# @b00t:wake() research — the fleet's research retrieval service: tavilyd, behind agentgateway.
+[b00t]
+name = "research"
+type = "mcp"
+hint = "Research retrieval MCP at /research/mcp: tavilyd (self-hosted Tavily-compatible search/extract/crawl via SearXNG + Chromium, MCP -http mode, built-in injection scanning). The researcher's gateway-fronted retrieval path."
+
+# tavilyd cmd/mcp speaks MCP over HTTP (-http :8090); the gateway endpoint fronts it on
+# a dedicated path so only real research use wakes it. Host pending: shinydgx (tailnet)
+# or rocky (production, owner approval).
+[b00t.mcp.httpstream]
+url = "https://homeassistant.tail66c8ec.ts.net:5172/research/mcp"
+transport = "httpstream"
+priority = 0
+requires = ["tailnet"]
+requires_auth = true
+
+[[b00t.gate]]
+env = "AGW_API_KEY"
+hint = "fleet-key.sh issue research@<holder> — gateway strict apiKey mode"
+
+# 🚩 Retrieval leaves the tailnet: no secrets or private code in a query. tavilyd's
+# INJECTION_SCAN/INJECTION_BLOCK is the content risk gate (research-citation C5) —
+# keep both on. Upstream: github.com/codewith-aditya/tavilyd (MIT, GHCR prebuilt images).

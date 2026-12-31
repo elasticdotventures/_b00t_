@@ -84,7 +84,7 @@ b00t_shell_display_context() {
 if [ -f ~/.dotfiles/_b00t_/_b00t_.bashrc ] ; then
     ##if [ "${CLAUDECODE:-}" = "1" ]; then
     ##    echo "🥾 _b00t_ `b00t-cli --version`"
-    ##else    
+    ##else
     ##    echo "🥾 _b00t_"
     ##fi
 
@@ -221,7 +221,9 @@ if [[ $- == *i* ]]; then
     fi
 
     # starship: prompt customizer
-    eval "$(starship init bash)"
+    if command -v starship >/dev/null 2>&1; then
+        eval "$(starship init bash)"
+    fi
 fi
 
 
@@ -283,11 +285,10 @@ if [ -f "$HOME/.local/bin/uv" ]; then
 fi
 
 
-if [ -f ~/.cargo/env ]; then
-    . "$HOME/.cargo/env"
-## else
-    ## echo "🙈🦀 no cargo"
-fi
+# if [ -f ~/.cargo/env ]; then
+#     ## else
+#     ## echo "🙈🦀 no cargo"
+# fi
 
 
 ############################################B
@@ -416,3 +417,5 @@ alias gemini='npx -y https://github.com/google-gemini/gemini-cli'
 if [ -r "$HOME/.local/bin/env" ]; then
     . "$HOME/.local/bin/env"
 fi
+
+. "$HOME/.cargo/env"
